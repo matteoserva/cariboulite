@@ -14,6 +14,7 @@ top.bin: $(SOURCES)
 
 build: top.bin
 	echo "Generating code blob"
+	mkdir -p ./h-files
 	../software/utils/generate_bin_blob ./top.bin cariboulite_firmware ./h-files/cariboulite_fpga_firmware.h
 
 	echo "Copying firmware blob to the software lib"
@@ -27,3 +28,4 @@ prog_only:
 
 clean:
 	rm -rf $(filename).json $(filename).blif $(filename).asc $(filename).bin
+	rm -rf ./h-files

@@ -11,6 +11,7 @@
 # Targets:
 #   make [all]        build everything and populate release/
 #   make firmware     build top.bin only
+#   make firmware_header  regenerate the embedded firmware C blob header
 #   make flash_fpga   build the flash_fpga binary only
 #   make tx_test      build the tx_test binary only
 #   make driver       build smi_stream_dev.ko only
@@ -19,6 +20,9 @@
 #
 # Notes:
 #   - top.bin needs yosys, nextpnr-ice40, icepack on the host.
+#   - software/libcariboulite/src/cariboulite_fpga_firmware.h is generated (it is
+#     not in git): 'make firmware_header' blobs top.bin into that header, which
+#     libcariboulite's cariboulite_setup.c includes. tx_test depends on it.
 #   - the driver needs gcc-aarch64-linux-gnu and the target kernel headers;
 #     scripts/build-driver.sh auto-fetches them from the target (pi@sdrpy)
 #     into rpi-sysroot/ on first use. Pass F=1 / FETCH=1 to force a re-fetch.
@@ -43,11 +47,11 @@ TX_SRC     := software/tx_test/build-aarch64/tx_test
 BIN_NATIVE := software/flash_fpga/build/flash_fpga
 TX_NATIVE  := software/tx_test/build/tx_test
 
-.PHONY: all release clean firmware flash_fpga tx_test driver help
+.PHONY: all release clean firmware firmware_header flash_fpga tx_test driver help
 
 all: release
 
-release: firmware flash_fpga tx_test driver
+release: firmware firmware_header flash_fpga tx_test driver
 	@mkdir -p $(RELEASE_DIR)
 	@cp -f firmware/top.bin $(RELEASE_DIR)/top.bin
 	@u=$$(for f in $(BIN_SRC) $(BIN_NATIVE); do [ -x "$$f" ] && { echo "$$f"; break; }; done); \
@@ -66,7 +70,12 @@ firmware:
 flash_fpga:
 	$(SCRIPTS)/build-standalone.sh flash_fpga
 
-tx_test:
+# cariboulite_setup.c (compiled into tx_test) includes the generated blob header,
+# so top.bin has to be turned into it before this build starts.
+firmware_header: firmware
+	$(MAKE) -C firmware build
+
+tx_test: firmware_header
 	$(SCRIPTS)/build-standalone.sh tx_test
 
 driver:

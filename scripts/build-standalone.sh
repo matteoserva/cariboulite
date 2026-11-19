@@ -8,6 +8,7 @@
 #
 #   flash_fpga  - FPGA .bin uploader            (software/flash_fpga)
 #   tx_test     - TX stream tester, no flashing (software/tx_test)
+#   rx_test     - RX stream tester, no flashing (software/rx_test)
 #
 # Modes (auto-detected from the host architecture):
 #   - on the target / any aarch64 machine: native cmake build
@@ -34,13 +35,13 @@ DEPLOY_HOST="${DEPLOY_HOST:-pi@sdrpy}"
 # MAKE_JOBS=N if you know what you are doing.
 MAKE_JOBS="${MAKE_JOBS:-2}"
 
-TOOLS_KNOWN="flash_fpga tx_test"
+TOOLS_KNOWN="flash_fpga tx_test rx_test"
 
 usage() {
     cat <<EOF
 Usage: $PROGRAM_NAME [tool...] [options]
 
-Build standalone utilities from software/<tool> (flash_fpga, tx_test).
+Build standalone utilities from software/<tool> (flash_fpga, tx_test, rx_test).
 Tools: $TOOLS_KNOWN (or 'all'; default: all)
 
 Options:

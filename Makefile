@@ -5,6 +5,7 @@
 #   release/top.bin            FPGA bitstream   (firmware/, via yosys+nextpnr+icepack)
 #   release/flash_fpga         FPGA uploader    (software/flash_fpga, standalone cross build)
 #   release/tx_test            TX stream tester (software/tx_test, standalone cross build)
+#   release/rx_test            RX stream tester (software/rx_test, standalone cross build)
 #   release/smi_stream_dev.ko  kernel module    (driver/, cross kbuild vs rpi-sysroot headers)
 #   release/reload_kernel_module.sh  module reload helper (copied from scripts/, runnable on target)
 #
@@ -14,6 +15,7 @@
 #   make firmware_header  regenerate the embedded firmware C blob header
 #   make flash_fpga   build the flash_fpga binary only
 #   make tx_test      build the tx_test binary only
+#   make rx_test      build the rx_test binary only
 #   make driver       build smi_stream_dev.ko only
 #   make release      re-collect artifacts into release/ (no rebuild)
 #   make clean        clean sub-project outputs + release/
@@ -22,7 +24,7 @@
 #   - top.bin needs yosys, nextpnr-ice40, icepack on the host.
 #   - software/libcariboulite/src/cariboulite_fpga_firmware.h is generated (it is
 #     not in git): 'make firmware_header' blobs top.bin into that header, which
-#     libcariboulite's cariboulite_setup.c includes. tx_test depends on it.
+#     libcariboulite's cariboulite_setup.c includes. tx_test/rx_test depend on it.
 #   - the driver needs gcc-aarch64-linux-gnu and the target kernel headers;
 #     scripts/build-driver.sh auto-fetches them from the target (pi@sdrpy)
 #     into rpi-sysroot/ on first use. Pass F=1 / FETCH=1 to force a re-fetch.
@@ -43,21 +45,25 @@ JOBS       ?= $(shell nproc)
 KO_SRC     := driver/build-host/smi_stream_dev.ko
 BIN_SRC    := software/flash_fpga/build-aarch64/flash_fpga
 TX_SRC     := software/tx_test/build-aarch64/tx_test
+RX_SRC     := software/rx_test/build-aarch64/rx_test
 # on a native (aarch64) host, build-standalone.sh uses build/ instead:
 BIN_NATIVE := software/flash_fpga/build/flash_fpga
 TX_NATIVE  := software/tx_test/build/tx_test
+RX_NATIVE  := software/rx_test/build/rx_test
 
-.PHONY: all release clean firmware firmware_header flash_fpga tx_test driver help
+.PHONY: all release clean firmware firmware_header flash_fpga tx_test rx_test driver help
 
 all: release
 
-release: firmware firmware_header flash_fpga tx_test driver
+release: firmware firmware_header flash_fpga tx_test rx_test driver
 	@mkdir -p $(RELEASE_DIR)
 	@cp -f firmware/top.bin $(RELEASE_DIR)/top.bin
 	@u=$$(for f in $(BIN_SRC) $(BIN_NATIVE); do [ -x "$$f" ] && { echo "$$f"; break; }; done); \
 		 [ -n "$$u" ] || { echo "flash_fpga binary missing"; exit 1; }; cp -f "$$u" $(RELEASE_DIR)/flash_fpga
 	@u=$$(for f in $(TX_SRC) $(TX_NATIVE); do [ -x "$$f" ] && { echo "$$f"; break; }; done); \
 		 [ -n "$$u" ] || { echo "tx_test binary missing"; exit 1; }; cp -f "$$u" $(RELEASE_DIR)/tx_test
+	@u=$$(for f in $(RX_SRC) $(RX_NATIVE); do [ -x "$$f" ] && { echo "$$f"; break; }; done); \
+		 [ -n "$$u" ] || { echo "rx_test binary missing"; exit 1; }; cp -f "$$u" $(RELEASE_DIR)/rx_test
 	@[ -f $(KO_SRC) ] || { echo "driver module missing"; exit 1; }; cp -f $(KO_SRC) $(RELEASE_DIR)/
 	@cp -f $(SCRIPTS)/reload_kernel_module.sh $(RELEASE_DIR)/reload_kernel_module.sh
 	@echo "==> release/ contents:"
@@ -78,13 +84,17 @@ firmware_header: firmware
 tx_test: firmware_header
 	$(SCRIPTS)/build-standalone.sh tx_test
 
+# same generated-header dependency as tx_test (cariboulite_setup.c).
+rx_test: firmware_header
+	$(SCRIPTS)/build-standalone.sh rx_test
+
 driver:
 	$(SCRIPTS)/build-driver.sh $(if $(filter 1 y yes on,$(FETCH) $(F)),--fetch)
 
 clean:
 	@echo "==> cleaning firmware"
 	-$(MAKE) -C firmware clean
-	@echo "==> cleaning standalone tools (flash_fpga, tx_test)"
+	@echo "==> cleaning standalone tools (flash_fpga, tx_test, rx_test)"
 	-$(SCRIPTS)/build-standalone.sh all --clean
 	@echo "==> cleaning driver"
 	-$(SCRIPTS)/build-driver.sh --clean

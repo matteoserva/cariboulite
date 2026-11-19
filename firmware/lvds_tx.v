@@ -38,7 +38,7 @@ module lvds_tx (
     localparam zero_frame =   32'b00000000_00000000_00000000_00000000;
     localparam lb_frame =     32'b10000000_00000000_01000000_00000000;
     localparam sync_frame =   32'b10000000_00000001_01000000_00000000;
-    localparam data_mask =    32'b00111110_11111110_00111111_11111110;
+    localparam data_mask =    32'b00111111_11111110_00111111_11111110;
     localparam test_frame =   32'b00100000_00000000_00010000_00000000;
   // Internal Registers
     reg [7:0] r_sync_count;

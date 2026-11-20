@@ -6,10 +6,8 @@
 `include "lvds_rx.v"
 `include "lvds_tx.v"
 `include "lvds_rx_interface.v"
-`include "async_fifo_fwft.v"
 
 `include "sync_fifo_fwft.v"
-`include "samples_fifo_fwft.v"
 `include "pin_holder.v"
 `include "smi_rx.v"
 
@@ -365,8 +363,9 @@ module top (
 
   wire channel;  // RX09 / RX24 select, from smi_ctrl (SMI address pins)
 
-  // RX FIFO Internals
-  wire w_rx_fifo_write_clk;
+  // RX FIFO Internals. The push and its word come out of lvds_rx already in
+  // the sys clock: the link -> sys crossing lives inside lvds_rx, so every
+  // wire from here on is w_clock_sys domain.
   wire w_rx_fifo_push;
   wire [25:0] w_rx_fifo_data;
 
@@ -391,9 +390,8 @@ module top (
   lvds_rx lvds_rx_inst (
       .i_rst_b  (i_rst_b),
       .i_ddr_clk(lvds_clock_buf),
+      .i_sys_clk(w_clock_sys),
       .i_ddr_data (w_lvds_rx),
-      .i_fifo_full(w_rx_fifo_full),
-      .o_fifo_write_clk(w_rx_fifo_write_clk),
       .o_fifo_push(w_rx_fifo_push),
 
       .o_fifo_data  (w_rx_fifo_data),
@@ -404,7 +402,6 @@ module top (
   // RX FIFO Internals (the rest)
   wire w_rx_fifo_pull;
   wire [25:0] w_rx_fifo_pulled_data;
-  wire w_rx_fifo_full;
   wire w_rx_fifo_empty;
 
   //assign channel = i_smi_a3;
@@ -415,19 +412,23 @@ module top (
   
   wire rxbuf_beat = (~rxbuf_full) & (~rxbuf_empty);
   
-  samples_fifo_fwft  #(
-      .ADDR_WIDTH(10),  // 1024 samples, the widest the LP-1K blocks leave room
-                        // for next to the TX queue
-      .DATA_WIDTH(26),  // 13 + 13 for I and Q, the TX queue width
+  // Plain single clock queue on w_clock_sys, same shape as tx_fifo below:
+  // the link -> sys crossing is carried by lvds_rx.v itself, so this queue
+  // needs no gray pointers and no flag synchronizers. A full queue is a
+  // reject, never a wait: the link cannot be paused, and a frame that finds
+  // no room is dropped, exactly as the async stage it replaces dropped it.
+  // Shares the direction change flush with tx_fifo below: leftovers from a
+  // previous RX burst must not lead the next one.
+  sync_fifo_fwft  #(
+      .ADDR_WIDTH(10),  // 1023 usable entries, the capacity the async core had
+      .DATA_WIDTH(26)   // 13 + 13 for I and Q, the TX queue width
   ) rx_fifo (
-      .wr_rst_b_i(i_rst_b),
-      .wr_clk_i(w_rx_fifo_write_clk),
+      .clk(w_clock_sys),
+      .reset_n(i_rst_b & w_rx_fifo_flush_b),
       .wr_en_i(w_rx_fifo_push),
       .wr_data_i(w_rx_fifo_data),
-      .full_o(w_rx_fifo_full),
-      
-      .rd_rst_b_i(i_rst_b),
-      .rd_clk_i(w_clock_sys),
+      .full_o(),
+      .almost_full_o(),
    
       .rd_en_i(w_rx_fifo_pull),
       .rd_data_o(w_rx_fifo_pulled_data),
@@ -467,6 +468,7 @@ module top (
   wire w_tx_fifo_pull;
   wire [25:0] w_tx_fifo_pulled_data;
   wire w_tx_fifo_flush_b;
+  wire w_rx_fifo_flush_b;
 
   sync_fifo_fwft  #(
       .ADDR_WIDTH(10),        // 1024 entries, 1023 usable, 256 us at 4 MSPS
@@ -474,7 +476,7 @@ module top (
       .AFULL_KEEP_FREE(66)
   ) tx_fifo (
       .clk(w_clock_sys),
-      .reset_n(i_rst_b & w_tx_fifo_flush_b),
+      .reset_n(i_rst_b & w_tx_fifo_flush_b & w_rx_fifo_flush_b),
 
       .wr_en_i(w_tx_fifo_push),
       .wr_data_i(w_tx_fifo_data),
@@ -487,20 +489,24 @@ module top (
   );
 
 
+  // One flush pulse on the change edge of the direction bit, for both queues:
+  // with a direction change the live queue changes hands, and whatever the
+  // idle side still carries is stale by then.
   reg r_smi_data_direction_sync;
-  reg [2:0] r_tx_flush_count;
-  assign w_tx_fifo_flush_b = (r_tx_flush_count == 3'd0);
+  reg [2:0] r_fifo_flush_count;
+  assign w_tx_fifo_flush_b = (r_fifo_flush_count == 3'd0);
+  assign w_rx_fifo_flush_b = (r_fifo_flush_count == 3'd0);
 
   always @(posedge w_clock_sys) begin
     if (i_rst_b == 1'b0) begin
       r_smi_data_direction_sync <= 1'b0;
-      r_tx_flush_count <= 3'd0;
+      r_fifo_flush_count <= 3'd0;
     end else begin
       r_smi_data_direction_sync <= control_smi_data_direction;
       if (control_smi_data_direction != r_smi_data_direction_sync) begin
-        r_tx_flush_count <= 3'd3;
-      end else if (r_tx_flush_count != 3'd0) begin
-        r_tx_flush_count <= r_tx_flush_count - 3'd1;
+        r_fifo_flush_count <= 3'd3;
+      end else if (r_fifo_flush_count != 3'd0) begin
+        r_fifo_flush_count <= r_fifo_flush_count - 3'd1;
       end
     end
   end

@@ -1,3 +1,8 @@
+/*
+ *  Contribution by matteo serva
+ *  https://github.com/matteoserva
+ */
+
 module smi_rx
 (
     input               i_rst_b,
@@ -6,15 +11,15 @@ module smi_rx
 
 
     
-    output           o_tx_fifo_push,
-    output reg [15:0]   o_tx_fifo_pushed_data,
+    output              o_tx_fifo_push,
+    output reg [25:0]   o_tx_fifo_pushed_data,
     input               i_tx_fifo_full,
-    output              o_tx_fifo_clock,
+    input               i_tx_fifo_almost_full,
 
 
     input               i_smi_swe_srw,
     input [7:0]         i_smi_data_in,
-    output              o_smi_write_req,
+    output              o_smi_write_req
     );
 
     reg o_cond_tx;
@@ -28,8 +33,8 @@ module smi_rx
         tx_state_third  = 2'b10,
         tx_state_fourth = 2'b11;
 
-    reg [4:0] int_cnt_tx;
-    reg [7:0] r_fifo_pushed_data;
+    reg [12:0] r_i13;        // I[15:3], assembled over the first two bytes
+    reg [4:0] r_mark_low;    // I[7:3] or Q[7:3], held across one byte
     reg [1:0] tx_reg_state;
     reg modem_tx_ctrl;
     reg cond_tx_ctrl;
@@ -38,17 +43,22 @@ module smi_rx
     reg w_fifo_push_trigger;
     wire swe_and_reset;
     
-    assign o_smi_write_req = !i_tx_fifo_full;
-    assign o_tx_fifo_push = (r_fifo_push_1 ^ r_fifo_push) && !i_tx_fifo_full;
+    assign o_smi_write_req = !i_tx_fifo_almost_full;
+    // rising edge only. r_fifo_push is a level that goes up when a sample is
+    // complete and down one byte later when the next group starts, and with one
+    // push per group an XOR of the two delays would strobe on both, pushing every
+    // sample twice
+    assign o_tx_fifo_push = r_fifo_push & ~r_fifo_push_1 & ~i_tx_fifo_full;
     assign swe_and_reset = i_rst_b & i_smi_swe_srw;
-    assign o_tx_fifo_clock = i_sys_clk;
 
     always @(negedge swe_and_reset)
     begin
         if (i_rst_b == 1'b0) begin
             tx_reg_state <= tx_state_first;
             w_fifo_push_trigger <= 1'b0;
-            r_fifo_pushed_data <= 32'h00000000;
+            r_i13 <= 13'd0;
+            r_mark_low <= 5'd0;
+            o_tx_fifo_pushed_data <= 26'h000000;
             modem_tx_ctrl <= 1'b0;
             cond_tx_ctrl <= 1'b0;
             //cnt <= 0;
@@ -57,8 +67,12 @@ module smi_rx
                 //----------------------------------------------
                 tx_state_first: 
                 begin
+                    w_fifo_push_trigger <= 1'b0;
                     if (i_smi_data_in[0] == 1'b1) begin
-                        r_fifo_pushed_data[7:0] <= i_smi_data_in[7:0];
+                        r_mark_low <= i_smi_data_in[7:3];
+                        // the flags the packed variant of the host format would
+                        // carry; the active host format (0xfffefffe | 1) puts real
+                        // I data in these two bits, so this is a hook, nothing more
                         modem_tx_ctrl <= i_smi_data_in[6];
                         cond_tx_ctrl <= i_smi_data_in[5];
                         tx_reg_state <= tx_state_second;
@@ -73,30 +87,29 @@ module smi_rx
                 //----------------------------------------------
                 tx_state_second: 
                 begin
-
-                        o_tx_fifo_pushed_data <= {i_smi_data_in[7:0],r_fifo_pushed_data};
+                        // I[15:3] complete, keep it until the Q half is
+                        r_i13 <= {i_smi_data_in[7:0], r_mark_low};
                         tx_reg_state <= tx_state_third;
-
-                        w_fifo_push_trigger <= 1'b1;
                 end
                 //----------------------------------------------
                 tx_state_third: 
                 begin
                     if (i_smi_data_in[0] == 1'b0) begin
-                        r_fifo_pushed_data <= i_smi_data_in[7:0];
+                        r_mark_low <= i_smi_data_in[7:3];
                         tx_reg_state <= tx_state_fourth;
                     end else begin
+                        // marker where the third byte should be: out of step, restart
                         tx_reg_state <= tx_state_first;
-                        w_fifo_push_trigger <= 1'b0;
                     end
                     
                 end
                 //----------------------------------------------
                 tx_state_fourth: 
                 begin
-
-                        o_tx_fifo_pushed_data <= {i_smi_data_in[7:0],r_fifo_pushed_data};
-                        w_fifo_push_trigger <= 1'b0;
+                        // one complex sample, 13 bits per component, I in the upper
+                        // half: the LVDS frame sends I first, on the I sync bits
+                        o_tx_fifo_pushed_data <= {r_i13, i_smi_data_in[7:0], r_mark_low};
+                        w_fifo_push_trigger <= 1'b1;
                         o_cond_tx <= cond_tx_ctrl;
                         tx_reg_state <= tx_state_first;
                 end

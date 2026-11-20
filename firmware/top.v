@@ -455,7 +455,6 @@ module top (
       .i_sys_clk(w_clock_sys),
       .o_ddr_data({w_lvds_tx_d0, w_lvds_tx_d1}),
       .i_fifo_empty(w_tx_fifo_empty),
-      .o_fifo_read_clk(w_tx_fifo_read_clk),
       .o_fifo_pull(w_tx_fifo_pull),
       .i_fifo_data(w_tx_fifo_pulled_data),
       .i_sample_gap(tx_sample_gap),
@@ -470,34 +469,50 @@ module top (
   );
   
   wire w_tx_fifo_full;
+  wire w_tx_fifo_almost_full;
   wire w_tx_fifo_empty;
-  wire w_tx_fifo_read_clk;
   wire w_tx_fifo_push;
-  wire w_tx_fifo_clock;
-  wire [15:0] w_tx_fifo_data;
+  wire [25:0] w_tx_fifo_data;
   wire w_tx_fifo_pull;
-  wire [15:0] w_tx_fifo_pulled_data;
-  
-  samples_fifo_fwft #(
-      .ADDR_WIDTH(11),  // 1024 samples
-      .DATA_WIDTH(16),  // 2x16 for I and Q 
+  wire [25:0] w_tx_fifo_pulled_data;
+  wire w_tx_fifo_flush_b;
+
+  sync_fifo_fwft  #(
+      .ADDR_WIDTH(10),        // 1024 entries, 1023 usable, 256 us at 4 MSPS
+      .DATA_WIDTH(26),
+      .AFULL_KEEP_FREE(66)
   ) tx_fifo (
-      // smi clock is writing
-      .wr_rst_b_i(i_rst_b),
-      .wr_clk_i(w_tx_fifo_clock),
+      .clk(w_clock_sys),
+      .reset_n(i_rst_b & w_tx_fifo_flush_b),
+
       .wr_en_i(w_tx_fifo_push),
       .wr_data_i(w_tx_fifo_data),
-	  
-      // lvds clock is pulling (reading)
-      .rd_rst_b_i(i_rst_b),
-      .rd_clk_i(w_tx_fifo_read_clk),
+      .full_o(w_tx_fifo_full),
+      .almost_full_o(w_tx_fifo_almost_full),
+
       .rd_en_i(w_tx_fifo_pull),
       .rd_data_o(w_tx_fifo_pulled_data),
-      .full_o(w_tx_fifo_full),
-      .empty_o(w_tx_fifo_empty),
-      .debug_pull(1'b0),
-      .debug_push(1'b0)
+      .empty_o(w_tx_fifo_empty)
   );
+
+
+  reg r_smi_data_direction_sync;
+  reg [2:0] r_tx_flush_count;
+  assign w_tx_fifo_flush_b = (r_tx_flush_count == 3'd0);
+
+  always @(posedge w_clock_sys) begin
+    if (i_rst_b == 1'b0) begin
+      r_smi_data_direction_sync <= 1'b0;
+      r_tx_flush_count <= 3'd0;
+    end else begin
+      r_smi_data_direction_sync <= control_smi_data_direction;
+      if (control_smi_data_direction != r_smi_data_direction_sync) begin
+        r_tx_flush_count <= 3'd3;
+      end else if (r_tx_flush_count != 3'd0) begin
+        r_tx_flush_count <= r_tx_flush_count - 3'd1;
+      end
+    end
+  end
 
   smi_ctrl smi_ctrl_ins (
       .i_rst_b(i_rst_b),
@@ -541,11 +556,11 @@ module top (
       .o_tx_fifo_push(w_tx_fifo_push),
       .o_tx_fifo_pushed_data(w_tx_fifo_data),
       .i_tx_fifo_full(w_tx_fifo_full),
-      .o_tx_fifo_clock(w_tx_fifo_clock),
+      .i_tx_fifo_almost_full(w_tx_fifo_almost_full),
 
       .i_smi_swe_srw(i_smi_swe_srw),
       .i_smi_data_in(w_smi_data_input),
-      .o_smi_write_req(w_smi_write_req),
+      .o_smi_write_req(w_smi_write_req)
   );
   
   wire [7:0] w_smi_data_output;

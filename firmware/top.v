@@ -531,23 +531,14 @@ module top (
       .i_fetch_cmd(w_fetch),
       .i_load_cmd(w_load),
 
-      // FIFO STATUS
+      // FIFO STATUS - reported verbatim, the datapath itself is in smi_tx/smi_rx
       .i_rx_fifo_empty(w_rx_fifo_empty),
-      
-      // FIFO TX
-      .o_tx_fifo_push(),
-      .o_tx_fifo_pushed_data(),
       .i_tx_fifo_full(1'b1),   // unused: the queue answers full while TX is idle
-      .o_tx_fifo_clock(),
-
-      .i_smi_swe_srw(1'b1),
-      .i_smi_data_in(w_smi_data_input),
-      .o_smi_write_req(),
-      .o_channel(channel),
-      .o_dir (control_smi_data_direction),
       .i_smi_test(1'b0/*w_debug_smi_test*/),
-      .o_cond_tx(),
-      .o_address_error()
+
+      // CONFIGURATION
+      .o_channel(channel),
+      .o_dir(control_smi_data_direction)
   );
 
   // SMI read path: RX queue => SMI data bus, towards the host

@@ -1,12 +1,15 @@
 /* 
 MEGAFIFO:
- handles both directions. WiP
+ 
+  push ports -> samples_fifo_mux -> queue -> samples_fifo_demux -> pull ports
 
 */
 
 `ifndef SAMPLES_FIFO_FWFT_V
 `define SAMPLES_FIFO_FWFT_V
 `include "sync_fifo_fwft.v"
+`include "samples_fifo_mux.v"
+`include "samples_fifo_demux.v"
 
 module samples_fifo_fwft #(
 	parameter ADDR_WIDTH = 11,		// the whole queue, not one core of two
@@ -58,17 +61,45 @@ module samples_fifo_fwft #(
 	wire [DATA_WIDTH-1:0]		v_rd_data;
 	wire			            v_empty;
 
-	assign v_wr_en   = i_dir ? rx_lvds_wr_en_i    : tx_smi_wr_en_i;
-	assign v_wr_data = i_dir ? rx_lvds_wr_data_i  : tx_smi_wr_data_i;
-	assign v_rd_en   = i_dir ? rx_smi_rd_en_i     : tx_lvds_rd_en_i;
+	// the two push ports and the queue write port, merged one level down
+	samples_fifo_mux #(
+		.DATA_WIDTH      (DATA_WIDTH)
+	) u_push_mux (
+		.i_dir               (i_dir),
 
-	assign tx_smi_full_o        = i_dir ? 1'b1    : v_full;
-	assign tx_smi_almost_full_o = i_dir ? 1'b1    : v_almost_full;
-	assign rx_lvds_full_o       = i_dir ? v_full  : 1'b1;
-	assign tx_lvds_empty_o      = i_dir ? 1'b1    : v_empty;
-	assign rx_smi_empty_o       = i_dir ? v_empty : 1'b1;
-	assign tx_lvds_rd_data_o    = v_rd_data;
-	assign rx_smi_rd_data_o     = v_rd_data;
+		.tx_smi_wr_en_i      (tx_smi_wr_en_i),
+		.tx_smi_wr_data_i    (tx_smi_wr_data_i),
+		.tx_smi_full_o       (tx_smi_full_o),
+		.tx_smi_almost_full_o(tx_smi_almost_full_o),
+
+		.rx_lvds_wr_en_i     (rx_lvds_wr_en_i),
+		.rx_lvds_wr_data_i   (rx_lvds_wr_data_i),
+		.rx_lvds_full_o      (rx_lvds_full_o),
+
+		.o_wr_en             (v_wr_en),
+		.o_wr_data           (v_wr_data),
+		.i_full              (v_full),
+		.i_almost_full       (v_almost_full)
+	);
+
+	// the two pull ports and the queue read port, merged one level down
+	samples_fifo_demux #(
+		.DATA_WIDTH      (DATA_WIDTH)
+	) u_pull_demux (
+		.i_dir             (i_dir),
+
+		.tx_lvds_rd_en_i   (tx_lvds_rd_en_i),
+		.tx_lvds_rd_data_o (tx_lvds_rd_data_o),
+		.tx_lvds_empty_o   (tx_lvds_empty_o),
+
+		.rx_smi_rd_en_i    (rx_smi_rd_en_i),
+		.rx_smi_rd_data_o  (rx_smi_rd_data_o),
+		.rx_smi_empty_o    (rx_smi_empty_o),
+
+		.o_rd_en           (v_rd_en),
+		.i_rd_data         (v_rd_data),
+		.i_empty           (v_empty)
+	);
 
 	sync_fifo_fwft #(
 		.ADDR_WIDTH      (ADDR_WIDTH),

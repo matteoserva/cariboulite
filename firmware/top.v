@@ -501,25 +501,7 @@ module top (
   );
 
 
-  // One flush pulse on the change edge of the direction bit: the live queue
-  // changes hands, and whatever the idle side still carries is stale by then.
-  reg r_smi_data_direction_sync;
-  reg [2:0] r_fifo_flush_count;
-  assign w_fifo_flush_b = (r_fifo_flush_count == 3'd0);
 
-  always @(posedge w_clock_sys) begin
-    if (i_rst_b == 1'b0) begin
-      r_smi_data_direction_sync <= 1'b0;
-      r_fifo_flush_count <= 3'd0;
-    end else begin
-      r_smi_data_direction_sync <= control_smi_data_direction;
-      if (control_smi_data_direction != r_smi_data_direction_sync) begin
-        r_fifo_flush_count <= 3'd3;
-      end else if (r_fifo_flush_count != 3'd0) begin
-        r_fifo_flush_count <= r_fifo_flush_count - 3'd1;
-      end
-    end
-  end
 
   smi_ctrl smi_ctrl_ins (
       .i_rst_b(i_rst_b),
@@ -538,7 +520,8 @@ module top (
 
       // CONFIGURATION
       .o_channel(channel),
-      .o_dir(control_smi_data_direction)
+      .o_dir(control_smi_data_direction),
+      .o_fifo_flush_b(w_fifo_flush_b)
   );
 
   // SMI read path: RX queue => SMI data bus, towards the host

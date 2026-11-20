@@ -17,7 +17,8 @@ module smi_ctrl
 
     // CONFIGURATION
     output              o_channel,
-    output              o_dir);
+    output              o_dir,
+    output              o_fifo_flush_b);
 
     // ---------------------------------
 
@@ -89,5 +90,26 @@ module smi_ctrl
             end
         end
     end
+
+  // One flush pulse on the change edge of the direction bit: the live queue
+  // changes hands, and whatever the idle side still carries is stale by then.
+  reg r_smi_data_direction_sync;
+  reg [2:0] r_fifo_flush_count;
+  assign o_fifo_flush_b = (r_fifo_flush_count == 3'd0);
+
+  always @(posedge i_sys_clk) begin
+    if (i_rst_b == 1'b0) begin
+      r_smi_data_direction_sync <= 1'b0;
+      r_fifo_flush_count <= 3'd0;
+    end else begin
+      r_smi_data_direction_sync <= r_dir;
+      if (r_dir != r_smi_data_direction_sync) begin
+        r_fifo_flush_count <= 3'd3;
+      end else if (r_fifo_flush_count != 3'd0) begin
+        r_fifo_flush_count <= r_fifo_flush_count - 3'd1;
+      end
+    end
+  end
+
 
 endmodule // smi_ctrl

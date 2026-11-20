@@ -60,7 +60,7 @@ module samples_fifo_fwft #(
 			wr_addr_gray <= 0;
 		end else if (wr_en_i) begin
 			wr_addr <= wr_addr_successor;
-			wr_addr_gray <= gray_conv( {wr_addr_successor[ADDR_WIDTH-1:1],1'b0} ); // update every 2
+			wr_addr_gray <= gray_conv(wr_addr_successor);
 		end
 	end
 
@@ -74,7 +74,7 @@ module samples_fifo_fwft #(
 		if (wr_rst_b_i == 1'b0) begin
 			full_o <= 0;
 		end else if (wr_en_i) begin
-			full_o <= gray_conv(wr_addr + 2) == rd_addr_gray_wr_r;
+			full_o <= gray_conv(wr_addr + 1) == rd_addr_gray_wr_r;
 		end else begin
 			full_o <= (gray_conv(wr_addr + 1'b1) == rd_addr_gray_wr_r);
 		end
@@ -106,11 +106,9 @@ module samples_fifo_fwft #(
 			empty_o <= (gray_conv(rd_addr) == wr_addr_gray_rd_r);
 		end
 	end
-
-	/* swap I and Q samples */
 	
 	assign rd_addr_mem = (rd_en_i)? rd_addr +1 : rd_addr;
-	assign wr_addr_mem = wr_addr ^ 1'b1;
+	assign wr_addr_mem = wr_addr;
 	
 	
 	// ////

@@ -359,11 +359,11 @@ module top (
   // RX FIFO Internals
   wire w_rx_09_fifo_write_clk;
   wire w_rx_09_fifo_push;
-  wire [15:0] w_rx_09_fifo_data;
+  wire [25:0] w_rx_09_fifo_data;
 
   wire w_rx_24_fifo_write_clk;
   wire w_rx_24_fifo_push;
-  wire [15:0] w_rx_24_fifo_data;
+  wire [25:0] w_rx_24_fifo_data;
 
   lvds_rx lvds_rx_09_inst (
       .i_rst_b  (i_rst_b),
@@ -395,9 +395,9 @@ module top (
 
   wire w_rx_fifo_write_clk = lvds_clock_buf; //(channel == 1'b0) ? w_rx_09_fifo_write_clk : w_rx_24_fifo_write_clk;
   wire w_rx_fifo_push = (channel == 1'b0) ? w_rx_09_fifo_push : w_rx_24_fifo_push;
-  wire [15:0] w_rx_fifo_data = (channel == 1'b0) ? w_rx_09_fifo_data : w_rx_24_fifo_data;
+  wire [25:0] w_rx_fifo_data = (channel == 1'b0) ? w_rx_09_fifo_data : w_rx_24_fifo_data;
   wire w_rx_fifo_pull;
-  wire [15:0] w_rx_fifo_pulled_data;
+  wire [25:0] w_rx_fifo_pulled_data;
   wire w_rx_fifo_full;
   wire w_rx_fifo_empty;
   wire channel;
@@ -411,8 +411,9 @@ module top (
   wire rxbuf_beat = (~rxbuf_full) & (~rxbuf_empty);
   
   samples_fifo_fwft  #(
-      .ADDR_WIDTH(11),  // 1024 samples
-      .DATA_WIDTH(16),  // 2x16 for I and Q 
+      .ADDR_WIDTH(10),  // 1024 samples, the widest the LP-1K blocks leave room
+                        // for next to the TX queue
+      .DATA_WIDTH(26),  // 13 + 13 for I and Q, the TX queue width
   ) rx_fifo (
       .wr_rst_b_i(i_rst_b),
       .wr_clk_i(w_rx_fifo_write_clk),

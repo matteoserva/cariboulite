@@ -107,7 +107,7 @@ module sync_fifo_fwft #(
 		if (reset_n == 1'b0) begin
 			almost_full_o <= 0;
 		end else begin
-			almost_full_o <= (used_next >= AFULL_AT);
+			almost_full_o <= (used >= AFULL_AT);
 		end
 	end
 

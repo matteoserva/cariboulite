@@ -422,23 +422,7 @@ module top (
       
       .rd_rst_b_i(i_rst_b),
       .rd_clk_i(w_clock_sys),
-/*      .rd_en_i(rxbuf_beat),
-      .rd_data_o(rxbuf_data),
-      .empty_o(rxbuf_empty),
-
-  );
-  
-  sync_fifo_fwft  #(
-      .ADDR_WIDTH(8),  // 1024 samples
-      .DATA_WIDTH(16),  // 2x16 for I and Q 
-  ) sys_rx_fifo (
-      .reset_n(i_rst_b),
-      .clk(w_clock_sys),
-      
-      .wr_en_i(rxbuf_beat),
-      .wr_data_i(rxbuf_data),
-     .full_o(rxbuf_full),
-*/        
+   
       .rd_en_i(w_rx_fifo_pull),
       .rd_data_o(w_rx_fifo_pulled_data),
       .empty_o(w_rx_fifo_empty)

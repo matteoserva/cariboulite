@@ -408,7 +408,8 @@ int main(int argc, char *argv[])
     cariboulite_radio_sync_information(state.radio);
     if (state.rate < 3900000)
     {
-        cariboulite_radio_set_tx_samp_cutoff_flt(state.radio, state.rate/1000);
+        /* hertz in - the setter snaps to the closest of the modem's settings */
+        cariboulite_radio_set_tx_samp_cutoff_flt(state.radio, state.rate);
     }
     else
     {

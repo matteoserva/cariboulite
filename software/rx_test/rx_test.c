@@ -191,8 +191,8 @@ static void usage(void)
 		"CaribouLite RX test streamer (no FPGA programming)\n\n"
 		"Usage:\t-c the RX channel to use (0: low, 1: high)\n"
 		"\t-f frequency [Hz]\n"
-		"\t[-r sample rate (default: 4000000; the modem snaps it, and a kHz/Hz\n"
-		"\t     unit bug in its table sends any value >= 3000 to 4 MSPS)]\n"
+		"\t[-r sample rate [Hz] (default: 4000000; the modem only runs at 4M, 2M,\n"
+		"\t     1.333M, 1M, 800k, 666k, 500k or 400k - the nearest one is picked)]\n"
 		"\t[-g gain 0..69, -1 for agc (default: -1 = agc)]\n"
 		"\t[-b rx bandwidth [Hz] (default: 0 = follow the sample rate)]\n"
 		"\t[-p ppm_error (default: 0)]\n"
@@ -607,6 +607,14 @@ int main(int argc, char *argv[])
                 (int) state.radio->state,
                 cariboulite_radio_wait_modem_lock(state.radio, 10),
                 state.native_read_len);
+
+        /* the modem has eight fixed sample rates so a request gets snapped;
+         * say so loudly, since the throughput reported below follows the
+         * hardware and not the command line */
+        if (act_rate != state.rate)
+            ZF_LOGW("Rate snapped: asked for %.0f, the modem is at %.0f SPS "
+                    "(supported: 4M / 2M / 1.333M / 1M / 800k / 666k / 500k / 400k)",
+                    state.rate, act_rate);
     }
 
     // Open the output. '-' (the default) means stdout, which then carries

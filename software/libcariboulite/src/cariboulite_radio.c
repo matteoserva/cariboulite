@@ -21,9 +21,9 @@
 #define GET_MODEM_CH(rad_ch)	((rad_ch)==cariboulite_channel_s1g ? at86rf215_rf_channel_900mhz : at86rf215_rf_channel_2400mhz)
 #define GET_SMI_CH(rad_ch)		((rad_ch)==cariboulite_channel_s1g ? caribou_smi_channel_900 : caribou_smi_channel_2400)
 
-static float sample_rate_middles[] = {3000, 1666, 1166, 900, 733, 583, 450};
-static float rx_bandwidth_middles[] = {225, 281, 356, 450, 562, 706, 893, 1125, 1406, 1781, 2250};
-static float tx_bandwidth_middles[] = {90, 112, 142, 180, 225, 282, 357, 450, 562, 712, 900};
+static const float sample_rate_middles[] = {3000e3f, 1666e3f, 1166e3f, 900e3f, 733e3f, 583e3f, 450e3f};
+static const float rx_bandwidth_middles[] = {225e3f, 281e3f, 356e3f, 450e3f, 562e3f, 706e3f, 893e3f, 1125e3f, 1406e3f, 1781e3f, 2250e3f};
+static const float tx_bandwidth_middles[] = {90e3f, 112e3f, 142e3f, 180e3f, 225e3f, 282e3f, 357e3f, 450e3f, 562e3f, 712e3f, 900e3f};
 
 int cariboulite_radio_set_modem_state(cariboulite_radio_state_st* radio, cariboulite_radio_state_cmd_en state);
 
@@ -261,19 +261,19 @@ int cariboulite_radio_get_rx_bandwidth_flt(cariboulite_radio_state_st* radio, fl
     
     switch(bw)
     {
-        case cariboulite_radio_rx_bw_200KHz: *bw_hz = 200e5; break;
-        case cariboulite_radio_rx_bw_250KHz: *bw_hz = 250e5; break;
-        case cariboulite_radio_rx_bw_312KHz: *bw_hz = 312e5; break;
-        case cariboulite_radio_rx_bw_400KHz: *bw_hz = 400e5; break;
-        case cariboulite_radio_rx_bw_500KHz: *bw_hz = 500e5; break;
-        case cariboulite_radio_rx_bw_625KHz: *bw_hz = 625e5; break;
-        case cariboulite_radio_rx_bw_787KHz: *bw_hz = 787e5; break;
-        case cariboulite_radio_rx_bw_1000KHz: *bw_hz = 1000e5; break;
-        case cariboulite_radio_rx_bw_1250KHz: *bw_hz = 1250e5; break;
-        case cariboulite_radio_rx_bw_1562KHz: *bw_hz = 1562e5; break;
-        case cariboulite_radio_rx_bw_2000KHz: *bw_hz = 2000e5; break;
+        case cariboulite_radio_rx_bw_200KHz: *bw_hz = 200e3f; break;
+        case cariboulite_radio_rx_bw_250KHz: *bw_hz = 250e3f; break;
+        case cariboulite_radio_rx_bw_312KHz: *bw_hz = 312e3f; break;
+        case cariboulite_radio_rx_bw_400KHz: *bw_hz = 400e3f; break;
+        case cariboulite_radio_rx_bw_500KHz: *bw_hz = 500e3f; break;
+        case cariboulite_radio_rx_bw_625KHz: *bw_hz = 625e3f; break;
+        case cariboulite_radio_rx_bw_787KHz: *bw_hz = 787e3f; break;
+        case cariboulite_radio_rx_bw_1000KHz: *bw_hz = 1000e3f; break;
+        case cariboulite_radio_rx_bw_1250KHz: *bw_hz = 1250e3f; break;
+        case cariboulite_radio_rx_bw_1562KHz: *bw_hz = 1562e3f; break;
+        case cariboulite_radio_rx_bw_2000KHz: *bw_hz = 2000e3f; break;
         case cariboulite_radio_rx_bw_2500KHz:
-        default: *bw_hz = 2500e5; break;
+        default: *bw_hz = 2500e3f; break;
     }
     return 0;
 }
@@ -527,19 +527,19 @@ int cariboulite_radio_get_tx_bandwidth_flt(cariboulite_radio_state_st* radio, fl
     
     switch(bw)
     {
-        case cariboulite_radio_tx_cut_off_80khz: *tx_bw = 80e5; break;
-        case cariboulite_radio_tx_cut_off_100khz: *tx_bw = 100e5; break;
-        case cariboulite_radio_tx_cut_off_125khz: *tx_bw = 125e5; break;
-        case cariboulite_radio_tx_cut_off_160khz: *tx_bw = 160e5; break;
-        case cariboulite_radio_tx_cut_off_200khz: *tx_bw = 200e5; break;
-        case cariboulite_radio_tx_cut_off_250khz: *tx_bw = 250e5; break;
-        case cariboulite_radio_tx_cut_off_315khz: *tx_bw = 315e5; break;
-        case cariboulite_radio_tx_cut_off_400khz: *tx_bw = 400e5; break;
-        case cariboulite_radio_tx_cut_off_500khz: *tx_bw = 500e5; break;
-        case cariboulite_radio_tx_cut_off_625khz: *tx_bw = 625e5; break;
-        case cariboulite_radio_tx_cut_off_800khz: *tx_bw = 800e5; break;
+        case cariboulite_radio_tx_cut_off_80khz: *tx_bw = 80e3f; break;
+        case cariboulite_radio_tx_cut_off_100khz: *tx_bw = 100e3f; break;
+        case cariboulite_radio_tx_cut_off_125khz: *tx_bw = 125e3f; break;
+        case cariboulite_radio_tx_cut_off_160khz: *tx_bw = 160e3f; break;
+        case cariboulite_radio_tx_cut_off_200khz: *tx_bw = 200e3f; break;
+        case cariboulite_radio_tx_cut_off_250khz: *tx_bw = 250e3f; break;
+        case cariboulite_radio_tx_cut_off_315khz: *tx_bw = 315e3f; break;
+        case cariboulite_radio_tx_cut_off_400khz: *tx_bw = 400e3f; break;
+        case cariboulite_radio_tx_cut_off_500khz: *tx_bw = 500e3f; break;
+        case cariboulite_radio_tx_cut_off_625khz: *tx_bw = 625e3f; break;
+        case cariboulite_radio_tx_cut_off_800khz: *tx_bw = 800e3f; break;
         case cariboulite_radio_tx_cut_off_1000khz:
-        default: *tx_bw = 1000e5; break;
+        default: *tx_bw = 1000e3f; break;
     }
     return 0;
 }

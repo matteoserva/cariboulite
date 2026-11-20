@@ -325,8 +325,8 @@ int main(int argc, char *argv[])
     cariboulite_radio_sync_information(state.radio);
 	if(state.rate < 3900000)
     {
-        cariboulite_radio_set_rx_sample_rate_flt(state.radio, state.rate/1000);
-		//cariboulite_radio_set_rx_bandwidth(state.radio, state.rate/2);
+        /* hertz in - the setter snaps to the closest of the modem's settings */
+        cariboulite_radio_set_rx_sample_rate_flt(state.radio, state.rate);
     }
     cariboulite_radio_activate_channel(state.radio, cariboulite_channel_dir_rx, true);
     

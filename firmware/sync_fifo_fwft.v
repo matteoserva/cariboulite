@@ -119,7 +119,7 @@ module sync_fifo_fwft #(
 		end
 	end
 
-	assign rd_addr_mem = (rd_en_i)? rd_addr +1'd1 : rd_addr;
+	assign rd_addr_mem = (w_rd) ? rd_addr + 1'd1 : rd_addr;
 	assign wr_addr_mem = wr_addr;
 
 

@@ -10,22 +10,18 @@ module smi_ctrl
     input               i_fetch_cmd,
     input               i_load_cmd,
 
-    // FIFO INTERFACE
-    output              o_rx_fifo_pull,
-    input [15:0]        i_rx_fifo_pulled_data,
+    // FIFO STATUS ONLY - the queue interfaces live elsewhere: smi_tx.v drains
+    // the RX queue (FPGA => host), smi_rx.v feeds the TX queue (host => FPGA)
     input               i_rx_fifo_empty,
-    
+
     output              o_tx_fifo_push,
     output reg [15:0]   o_tx_fifo_pushed_data,
     input               i_tx_fifo_full,
     output              o_tx_fifo_clock,
 
     // SMI INTERFACE
-    input               i_smi_soe_se,
     input               i_smi_swe_srw,
-    output reg [7:0]    o_smi_data_out,
     input [7:0]         i_smi_data_in,
-    output              o_smi_read_req,
     output              o_smi_write_req,
     input               i_smi_test,
     output              o_channel,
@@ -57,6 +53,10 @@ module smi_ctrl
     // ---------------------------------------
     assign o_channel = r_channel;
     assign o_dir = r_dir;
+
+    reg r_channel;
+    reg r_dir;
+
     always @(posedge i_sys_clk or negedge i_rst_b)
     begin
         if (i_rst_b == 1'b0) begin
@@ -104,80 +104,10 @@ module smi_ctrl
     end
 
 
-    // ---------------------------------------
-    // RX SIDE
-    // ---------------------------------------
-    reg [4:0] int_cnt_rx;
-    reg [7:0] r_smi_test_count;
-    reg r_fifo_pull;
-    reg r_fifo_pull_1;
-    reg r_fifo_pull_2;
-    reg w_fifo_pull_trigger;
-    reg r_channel;
-    reg r_dir;
-    reg [31:0] r_fifo_pulled_data;
-
-    wire soe_and_reset;
-    assign soe_and_reset = i_rst_b & i_smi_soe_se;
-    assign o_smi_read_req = (!i_rx_fifo_empty) || i_smi_test;
-    assign o_rx_fifo_pull = (r_fifo_pull_1 ^ r_fifo_pull) && !i_rx_fifo_empty;
-
-    reg [7:0]        r_rx_fifo_pulled_data;
-    
-    always @(negedge soe_and_reset)
-    begin
-        if (i_rst_b == 1'b0) begin
-            int_cnt_rx <= 5'd0;
-            r_smi_test_count <= 8'h56;
-            r_fifo_pulled_data <= 32'h00000000;
-        end else begin
-            
-            case (int_cnt_rx[1:0])
-                2'b00: begin
-                    o_smi_data_out <= i_rx_fifo_pulled_data[7:0];
-                    w_fifo_pull_trigger <= 1'b1;
-                    r_rx_fifo_pulled_data <= i_rx_fifo_pulled_data[15:8];
-                end
-                
-                2'b01: begin
-                    o_smi_data_out <= r_rx_fifo_pulled_data;
-                end
-                
-                2'b10: begin
-                    o_smi_data_out <= i_rx_fifo_pulled_data[7:0];
-                    w_fifo_pull_trigger <= 1'b0;
-                    r_rx_fifo_pulled_data <= i_rx_fifo_pulled_data[15:8];
-                end
-                
-                default: begin
-                    o_smi_data_out <= r_rx_fifo_pulled_data;
-                    
-                end
-            
-            endcase
-            int_cnt_rx <= int_cnt_rx + 1;
-            
-                
-            
-
-        end
-    end
-
-    always @(posedge i_sys_clk)
-    begin
-        if (i_rst_b == 1'b0) begin
-            r_fifo_pull <= 1'b0;
-            r_fifo_pull_1 <= 1'b0;
-            
-        end else begin
-            r_fifo_pull <= w_fifo_pull_trigger;
-            r_fifo_pull_1 <= r_fifo_pull;
-            r_fifo_pull_2 <= r_fifo_pull_1;
-        end
-    end
-
     // -----------------------------------------
-    // TX SIDE
+    // TX SIDE - host => FPGA.
+    // Superseded by smi_rx.v (26 bit, almost-full gated), which is what the
+    // datapath in top.v uses; this instance is tied off there.
     // -----------------------------------------
     localparam
         tx_state_first  = 2'b00,

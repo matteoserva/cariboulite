@@ -2,6 +2,7 @@
 `include "sys_ctrl.v"
 `include "io_ctrl.v"
 `include "smi_ctrl.v"
+`include "smi_tx.v"
 `include "lvds_rx.v"
 `include "lvds_tx.v"
 `include "async_fifo_fwft.v"
@@ -524,9 +525,7 @@ module top (
       .i_fetch_cmd(w_fetch),
       .i_load_cmd(w_load),
 
-      // FIFO RX
-      .o_rx_fifo_pull(w_rx_fifo_pull),
-      .i_rx_fifo_pulled_data(w_rx_fifo_pulled_data),
+      // FIFO STATUS
       .i_rx_fifo_empty(w_rx_fifo_empty),
       
       // FIFO TX
@@ -535,11 +534,8 @@ module top (
       .i_tx_fifo_full(1'b1),
       .o_tx_fifo_clock(),
 
-      .i_smi_soe_se(i_smi_soe_se),
       .i_smi_swe_srw(1'b1),
-      .o_smi_data_out(w_smi_data_output),
       .i_smi_data_in(w_smi_data_input),
-      .o_smi_read_req(w_smi_read_req),
       .o_smi_write_req(),
       .o_channel(channel),
       .o_dir (control_smi_data_direction),
@@ -548,7 +544,24 @@ module top (
       .o_address_error()
   );
 
-    smi_rx smi_rx_ins (
+  // SMI read path: RX queue => SMI data bus, towards the host
+  smi_tx smi_tx_ins (
+      .i_rst_b(i_rst_b),
+      .i_sys_clk(w_clock_sys),
+
+      // FIFO RX
+      .o_rx_fifo_pull(w_rx_fifo_pull),
+      .i_rx_fifo_pulled_data(w_rx_fifo_pulled_data),
+      .i_rx_fifo_empty(w_rx_fifo_empty),
+
+      // SMI
+      .i_smi_soe_se(i_smi_soe_se),
+      .o_smi_data_out(w_smi_data_output),
+      .o_smi_read_req(w_smi_read_req),
+      .i_smi_test(1'b0/*w_debug_smi_test*/)
+  );
+
+  smi_rx smi_rx_ins (
       .i_rst_b(i_rst_b),
       .i_sys_clk(w_clock_sys),
       

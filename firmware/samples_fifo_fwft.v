@@ -1,0 +1,94 @@
+/* 
+MEGAFIFO:
+ handles both directions. WiP
+
+*/
+
+`ifndef SAMPLES_FIFO_FWFT_V
+`define SAMPLES_FIFO_FWFT_V
+`include "sync_fifo_fwft.v"
+
+module samples_fifo_fwft #(
+	parameter ADDR_WIDTH = 11,		// the whole queue, not one core of two
+	parameter DATA_WIDTH = 26,
+	parameter AFULL_KEEP_FREE = 64
+)
+(
+	input wire			            clk_i,
+	input wire			            rst_b_i,
+	input wire			            i_flush_b,		// sync clear, active low
+	input wire			            i_dir,		// 0 = TX pair live, 1 = RX pair live
+
+	//-------------------------------------------------------------
+	// port 1 - SMI side, TX direction: smi_rx.v pushes samples in
+	//-------------------------------------------------------------
+	input wire			            tx_smi_wr_en_i,
+	input wire [DATA_WIDTH-1:0]		tx_smi_wr_data_i,
+	output wire				        tx_smi_full_o,
+	output wire				        tx_smi_almost_full_o,
+
+	//-------------------------------------------------------------
+	// port 2 - LVDS side, TX direction: lvds_tx.v pulls samples out
+	//-------------------------------------------------------------
+	input wire			            tx_lvds_rd_en_i,
+	output wire [DATA_WIDTH-1:0]	tx_lvds_rd_data_o,
+	output wire				        tx_lvds_empty_o,
+
+	//-------------------------------------------------------------
+	// port 3 - LVDS side, RX direction: lvds_rx.v pushes samples in
+	//-------------------------------------------------------------
+	input wire			            rx_lvds_wr_en_i,
+	input wire [DATA_WIDTH-1:0]		rx_lvds_wr_data_i,
+	output wire				        rx_lvds_full_o,
+
+	//-------------------------------------------------------------
+	// port 4 - SMI side, RX direction: smi_tx.v pulls samples out
+	//-------------------------------------------------------------
+	input wire			            rx_smi_rd_en_i,
+	output wire [DATA_WIDTH-1:0]	rx_smi_rd_data_o,
+	output wire				        rx_smi_empty_o
+);
+
+	wire			            v_wr_en;
+	wire [DATA_WIDTH-1:0]		v_wr_data;
+	wire			            v_full;
+	wire			            v_almost_full;
+
+	wire			            v_rd_en;
+	wire [DATA_WIDTH-1:0]		v_rd_data;
+	wire			            v_empty;
+
+	assign v_wr_en   = i_dir ? rx_lvds_wr_en_i    : tx_smi_wr_en_i;
+	assign v_wr_data = i_dir ? rx_lvds_wr_data_i  : tx_smi_wr_data_i;
+	assign v_rd_en   = i_dir ? rx_smi_rd_en_i     : tx_lvds_rd_en_i;
+
+	assign tx_smi_full_o        = i_dir ? 1'b1    : v_full;
+	assign tx_smi_almost_full_o = i_dir ? 1'b1    : v_almost_full;
+	assign rx_lvds_full_o       = i_dir ? v_full  : 1'b1;
+	assign tx_lvds_empty_o      = i_dir ? 1'b1    : v_empty;
+	assign rx_smi_empty_o       = i_dir ? v_empty : 1'b1;
+	assign tx_lvds_rd_data_o    = v_rd_data;
+	assign rx_smi_rd_data_o     = v_rd_data;
+
+	sync_fifo_fwft #(
+		.ADDR_WIDTH      (ADDR_WIDTH),
+		.DATA_WIDTH      (DATA_WIDTH),
+		.AFULL_KEEP_FREE (AFULL_KEEP_FREE)
+	) u_queue (
+		.clk          (clk_i),
+		.reset_n      (rst_b_i & i_flush_b),
+
+		.wr_en_i      (v_wr_en),
+		.wr_data_i    (v_wr_data),
+
+		.rd_en_i      (v_rd_en),
+		.rd_data_o    (v_rd_data),
+
+		.full_o       (v_full),
+		.almost_full_o(v_almost_full),
+		.empty_o      (v_empty)
+	);
+
+endmodule
+
+`endif // SAMPLES_FIFO_FWFT_V

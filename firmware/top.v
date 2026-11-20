@@ -7,7 +7,7 @@
 `include "lvds_tx.v"
 `include "lvds_rx_interface.v"
 
-`include "sync_fifo_fwft.v"
+`include "samples_fifo_fwft.v"
 `include "cdc_bridge_fwft.v"
 `include "pin_holder.v"
 `include "smi_rx.v"
@@ -400,41 +400,14 @@ module top (
       .o_debug_state()
   );
 
-  // RX FIFO Internals (the rest)
+  // RX FIFO Internals (the rest). The queue itself is the merged
+  // samples_fifo_fwft instance further down: the datapath is single stream,
+  // so the live direction gets the whole 2048 entry queue. A full queue is a
+  // reject, never a wait: the link cannot be paused, and a frame that finds
+  // no room is dropped, exactly as the async stage it replaced dropped it.
   wire w_rx_fifo_pull;
   wire [25:0] w_rx_fifo_pulled_data;
   wire w_rx_fifo_empty;
-
-  //assign channel = i_smi_a3;
-
-  wire [15:0] rxbuf_data;
-  wire rxbuf_full;
-  wire rxbuf_empty;
-  
-  wire rxbuf_beat = (~rxbuf_full) & (~rxbuf_empty);
-  
-  // Plain single clock queue on w_clock_sys, same shape as tx_fifo below:
-  // the link -> sys crossing is carried by lvds_rx.v itself, so this queue
-  // needs no gray pointers and no flag synchronizers. A full queue is a
-  // reject, never a wait: the link cannot be paused, and a frame that finds
-  // no room is dropped, exactly as the async stage it replaces dropped it.
-  // Shares the direction change flush with tx_fifo below: leftovers from a
-  // previous RX burst must not lead the next one.
-  sync_fifo_fwft  #(
-      .ADDR_WIDTH(10),
-      .DATA_WIDTH(26)   // 13 + 13 for I and Q, the TX queue width
-  ) rx_fifo (
-      .clk(w_clock_sys),
-      .reset_n(i_rst_b & w_rx_fifo_flush_b),
-      .wr_en_i(w_rx_fifo_push),
-      .wr_data_i(w_rx_fifo_data),
-      .full_o(),
-      .almost_full_o(),
-   
-      .rd_en_i(w_rx_fifo_pull),
-      .rd_data_o(w_rx_fifo_pulled_data),
-      .empty_o(w_rx_fifo_empty)
-  );
   
   //=========================================================================
   // LVDS TX SIGNAL TO MODEM
@@ -466,32 +439,48 @@ module top (
   wire w_tx_fifo_empty;
   wire w_tx_fifo_push;
   wire [25:0] w_tx_fifo_data;
-  wire [25:0] w_tx_fifo_pulled_data;
-  wire w_tx_fifo_flush_b;
-  wire w_rx_fifo_flush_b;
+  wire w_fifo_flush_b;
 
-  sync_fifo_fwft  #(
-      .ADDR_WIDTH(10),
-      .DATA_WIDTH(26),
-      .AFULL_KEEP_FREE(66)
-  ) tx_fifo (
-      .clk(w_clock_sys),
-      .reset_n(i_rst_b & w_tx_fifo_flush_b & w_rx_fifo_flush_b),
+  // The whole queue, one instance serving both directions: the datapath is
+  // single stream, so only the live pair is connected through and the idle
+  // side sees full/empty asserted. 2048 x 26 packs into exactly 13 of the
+  // 16 BRAMs. AFULL_KEEP_FREE is asked 2 deeper than the 63 samples of
+  // runway smi_tx.v's DREQ gate counts on at the port, because almost_full_o
+  // is registered and runs two pushes behind. A direction change pulses
+  // i_flush_b so leftovers of the previous burst don't lead the next one.
+  samples_fifo_fwft #(
+      .ADDR_WIDTH(11),
+      .DATA_WIDTH(26),          // 13 + 13 for I and Q
+      .AFULL_KEEP_FREE(65)
+  ) samples_fifo (
+      .clk_i(w_clock_sys),
+      .rst_b_i(i_rst_b),
+      .i_flush_b(w_fifo_flush_b),
+      .i_dir(control_smi_data_direction),
 
-      .wr_en_i(w_tx_fifo_push),
-      .wr_data_i(w_tx_fifo_data),
-      .full_o(w_tx_fifo_full),
-      .almost_full_o(w_tx_fifo_almost_full),
+      // TX direction: smi_rx pushes, lvds_tx pulls
+      .tx_smi_wr_en_i      (w_tx_fifo_push),
+      .tx_smi_wr_data_i    (w_tx_fifo_data),
+      .tx_smi_full_o       (w_tx_fifo_full),
+      .tx_smi_almost_full_o(w_tx_fifo_almost_full),
+      .tx_lvds_rd_en_i     (w_tx_bridge_wr),
+      .tx_lvds_rd_data_o   (w_tx_bridge_wr_data),
+      .tx_lvds_empty_o     (w_tx_fifo_empty),
 
-      .rd_en_i(w_tx_bridge_wr),
-      .rd_data_o(w_tx_fifo_pulled_data),
-      .empty_o(w_tx_fifo_empty)
+      // RX direction: lvds_rx pushes, smi_tx pulls
+      .rx_lvds_wr_en_i     (w_rx_fifo_push),
+      .rx_lvds_wr_data_i   (w_rx_fifo_data),
+      .rx_lvds_full_o      (),
+      .rx_smi_rd_en_i      (w_rx_fifo_pull),
+      .rx_smi_rd_data_o    (w_rx_fifo_pulled_data),
+      .rx_smi_empty_o      (w_rx_fifo_empty)
   );
 
   wire w_tx_bridge_full;
   wire w_tx_bridge_empty;
   wire w_tx_bridge_pull;
   wire [25:0] w_tx_bridge_data;
+  wire [25:0] w_tx_bridge_wr_data;
   wire w_tx_bridge_wr = ~w_tx_fifo_empty & ~w_tx_bridge_full;
 
   cdc_bridge #(
@@ -500,7 +489,7 @@ module top (
       .i_wr_clk    (w_clock_sys),
       .i_wr_rst_b  (i_rst_b),
       .i_wr_en     (w_tx_bridge_wr),
-      .i_wr_data   (w_tx_fifo_pulled_data),
+      .i_wr_data   (w_tx_bridge_wr_data),
       .o_full      (w_tx_bridge_full),
 
       // same clock lvds_tx runs on, ~lvds_clock_buf
@@ -512,13 +501,11 @@ module top (
   );
 
 
-  // One flush pulse on the change edge of the direction bit, for both queues:
-  // with a direction change the live queue changes hands, and whatever the
-  // idle side still carries is stale by then.
+  // One flush pulse on the change edge of the direction bit: the live queue
+  // changes hands, and whatever the idle side still carries is stale by then.
   reg r_smi_data_direction_sync;
   reg [2:0] r_fifo_flush_count;
-  assign w_tx_fifo_flush_b = (r_fifo_flush_count == 3'd0);
-  assign w_rx_fifo_flush_b = (r_fifo_flush_count == 3'd0);
+  assign w_fifo_flush_b = (r_fifo_flush_count == 3'd0);
 
   always @(posedge w_clock_sys) begin
     if (i_rst_b == 1'b0) begin
@@ -550,7 +537,7 @@ module top (
       // FIFO TX
       .o_tx_fifo_push(),
       .o_tx_fifo_pushed_data(),
-      .i_tx_fifo_full(1'b1),
+      .i_tx_fifo_full(1'b1),   // unused: the queue answers full while TX is idle
       .o_tx_fifo_clock(),
 
       .i_smi_swe_srw(1'b1),

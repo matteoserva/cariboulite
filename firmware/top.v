@@ -5,6 +5,7 @@
 `include "smi_tx.v"
 `include "lvds_rx.v"
 `include "lvds_tx.v"
+`include "lvds_rx_interface.v"
 `include "async_fifo_fwft.v"
 
 `include "sync_fifo_fwft.v"
@@ -356,51 +357,55 @@ module top (
   wire w_lvds_rx_24_d0;  // 0 degree
   wire w_lvds_rx_24_d1;  // 180 degree
 
+  // Polarity correction and packing, one module per pair: the 0.9 GHz pair is read
+  // on its 'p' leg so it comes through true, the 2.4 GHz pair on its 'n' leg (a PCB
+  // layout constraint) so it comes through inverted.
+  wire [1:0] w_lvds_rx_09;  // {0 degree, 180 degree}, true logic
+  wire [1:0] w_lvds_rx_24;  // {0 degree, 180 degree}, true logic
+
+  wire channel;  // RX09 / RX24 select, from smi_ctrl (SMI address pins)
+
   // RX FIFO Internals
-  wire w_rx_09_fifo_write_clk;
-  wire w_rx_09_fifo_push;
-  wire [25:0] w_rx_09_fifo_data;
+  wire w_rx_fifo_write_clk;
+  wire w_rx_fifo_push;
+  wire [25:0] w_rx_fifo_data;
 
-  wire w_rx_24_fifo_write_clk;
-  wire w_rx_24_fifo_push;
-  wire [25:0] w_rx_24_fifo_data;
+  lvds_rx_interface #(
+      .INVERT(1'b0)
+  ) lvds_rx_interface_09_inst (
+      .i_d0       (w_lvds_rx_09_d0),
+      .i_d1       (w_lvds_rx_09_d1),
+      .o_ddr_data (w_lvds_rx_09)
+  );
 
-  lvds_rx lvds_rx_09_inst (
+  lvds_rx_interface #(
+      .INVERT(1'b1)
+  ) lvds_rx_interface_24_inst (
+      .i_d0       (w_lvds_rx_24_d0),
+      .i_d1       (w_lvds_rx_24_d1),
+      .o_ddr_data (w_lvds_rx_24)
+  );
+
+  wire [1:0] w_lvds_rx = channel == 1'b0 ? w_lvds_rx_09 : w_lvds_rx_24;
+
+  lvds_rx lvds_rx_inst (
       .i_rst_b  (i_rst_b),
       .i_ddr_clk(lvds_clock_buf),
-      .i_ddr_data({w_lvds_rx_09_d0, w_lvds_rx_09_d1}),
+      .i_ddr_data (w_lvds_rx),
       .i_fifo_full(w_rx_fifo_full),
-      .o_fifo_write_clk(w_rx_09_fifo_write_clk),
-      .o_fifo_push(w_rx_09_fifo_push),
+      .o_fifo_write_clk(w_rx_fifo_write_clk),
+      .o_fifo_push(w_rx_fifo_push),
 
-      .o_fifo_data  (w_rx_09_fifo_data),
+      .o_fifo_data  (w_rx_fifo_data),
       .i_sync_input (1'b0),
       .o_debug_state()
   );
 
-  lvds_rx lvds_rx_24_inst (
-      .i_rst_b  (i_rst_b),
-      .i_ddr_clk(lvds_clock_buf),
-
-      .i_ddr_data({!w_lvds_rx_24_d0, !w_lvds_rx_24_d1}),
-
-      .i_fifo_full(w_rx_fifo_full),
-      .o_fifo_write_clk(w_rx_24_fifo_write_clk),
-      .o_fifo_push(w_rx_24_fifo_push),
-
-      .o_fifo_data  (w_rx_24_fifo_data),
-      .i_sync_input (1'b0),
-      .o_debug_state()
-  );
-
-  wire w_rx_fifo_write_clk = lvds_clock_buf; //(channel == 1'b0) ? w_rx_09_fifo_write_clk : w_rx_24_fifo_write_clk;
-  wire w_rx_fifo_push = (channel == 1'b0) ? w_rx_09_fifo_push : w_rx_24_fifo_push;
-  wire [25:0] w_rx_fifo_data = (channel == 1'b0) ? w_rx_09_fifo_data : w_rx_24_fifo_data;
+  // RX FIFO Internals (the rest)
   wire w_rx_fifo_pull;
   wire [25:0] w_rx_fifo_pulled_data;
   wire w_rx_fifo_full;
   wire w_rx_fifo_empty;
-  wire channel;
 
   //assign channel = i_smi_a3;
 

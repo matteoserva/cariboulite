@@ -115,7 +115,8 @@ module sync_fifo_fwft #(
 		if (reset_n == 1'b0) begin
 			empty_o <= 1'b1;
 		end else begin
-			empty_o <= (used_next == 0);
+			// empty bubble to avoid read-while-write from ram
+			empty_o <= (used_next == 0) || (used == 1 && rd_en_i );
 		end
 	end
 

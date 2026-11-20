@@ -585,7 +585,7 @@ module top (
    *   SMI I/O PINS
    */
   assign w_smi_data_direction = i_smi_a2;
-  assign w_smi_data_output_enable = i_smi_a2 & !i_smi_soe_se;
+  assign w_smi_data_output_enable = control_smi_data_direction & w_smi_data_direction & !i_smi_soe_se;
   
   genvar k;
   generate

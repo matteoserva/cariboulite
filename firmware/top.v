@@ -421,7 +421,7 @@ module top (
   // Shares the direction change flush with tx_fifo below: leftovers from a
   // previous RX burst must not lead the next one.
   sync_fifo_fwft  #(
-      .ADDR_WIDTH(10),  // 1023 usable entries, the capacity the async core had
+      .ADDR_WIDTH(10),
       .DATA_WIDTH(26)   // 13 + 13 for I and Q, the TX queue width
   ) rx_fifo (
       .clk(w_clock_sys),
@@ -471,7 +471,7 @@ module top (
   wire w_rx_fifo_flush_b;
 
   sync_fifo_fwft  #(
-      .ADDR_WIDTH(10),        // 1024 entries, 1023 usable, 256 us at 4 MSPS
+      .ADDR_WIDTH(10),
       .DATA_WIDTH(26),
       .AFULL_KEEP_FREE(66)
   ) tx_fifo (

@@ -6,8 +6,7 @@
  *                      updated the cycle after
  *   a write:           wr_en_i with !full_o appends; a write offered while
  *                      full_o is high is rejected, not swallowed
- *   usable capacity:   DEPTH-1 entries (full_o closes one slot early, which is
- *                      what makes wr_addr - rd_addr unambiguous)
+ *   usable capacity:   DEPTH entries.
  *   flag latency:      the three flags are registered, so they answer what the
  *                      queue looks like one cycle later - empty_o goes low two
  *                      cycles after a push, and a caller that stops on a flag
@@ -42,7 +41,7 @@ module sync_fifo_fwft #(
 
 	localparam DEPTH       = (1 << ADDR_WIDTH);
 	// occupancy at which full_o closes, and the one at which almost_full_o rises
-	localparam FULL_AT     = (DEPTH - 1);
+	localparam FULL_AT     = (DEPTH);
 	localparam AFULL_AT    = (DEPTH - AFULL_KEEP_FREE);
 
 	wire [ADDR_WIDTH-1:0] rd_addr_mem;
@@ -51,10 +50,10 @@ module sync_fifo_fwft #(
 
 	reg [ADDR_WIDTH-1:0]	wr_addr;
 	reg [ADDR_WIDTH-1:0]	rd_addr;
-	// entries in the queue. Pointers wrap, this does not: with full_o closing one
-	// slot early the count can never exceed DEPTH-1, so it needs no extra bit and
-	// needs no gray code to be meaningful.
-	reg [ADDR_WIDTH-1:0]	used;
+	// entries in the queue. Pointers wrap, this does not: one bit wider than the
+	// pointers it can hold DEPTH, which is the whole ring, so full_o no longer has
+	// to close one slot early and needs no gray code to be meaningful.
+	reg [ADDR_WIDTH:0]		used;
 
 
 	/*
@@ -65,7 +64,7 @@ module sync_fifo_fwft #(
 	wire w_wr = wr_en_i & ~full_o;
 	wire w_rd = rd_en_i & ~empty_o;
 
-	wire [ADDR_WIDTH-1:0] used_next = used + (w_wr ? 1'b1 : 1'b0)
+	wire [ADDR_WIDTH:0]   used_next = used + (w_wr ? 1'b1 : 1'b0)
 	                                        - (w_rd ? 1'b1 : 1'b0);
 
 	always @(posedge clk) begin

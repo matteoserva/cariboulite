@@ -1,7 +1,7 @@
 /* 
 MEGAFIFO:
  
-  push ports -> samples_fifo_mux -> queue -> samples_fifo_demux -> pull ports
+  push ports -> samples_fifo_mux -> queue -> skid -> samples_fifo_demux -> pull ports
 
 */
 
@@ -10,6 +10,7 @@ MEGAFIFO:
 `include "sync_fifo_fwft.v"
 `include "samples_fifo_mux.v"
 `include "samples_fifo_demux.v"
+`include "skid_buffer_fwft.v"
 
 module samples_fifo_fwft #(
 	parameter ADDR_WIDTH = 11,		// the whole queue, not one core of two
@@ -61,6 +62,11 @@ module samples_fifo_fwft #(
 	wire [DATA_WIDTH-1:0]		v_rd_data;
 	wire			            v_empty;
 
+	// read port of the queue, one skid stage away from the demux
+	wire			            v_q_rd_data_valid;
+	wire [DATA_WIDTH-1:0]		v_q_rd_data;
+	wire			            v_skid_full;
+
 	// the two push ports and the queue write port, merged one level down
 	samples_fifo_mux #(
 		.DATA_WIDTH      (DATA_WIDTH)
@@ -101,6 +107,22 @@ module samples_fifo_fwft #(
 		.i_empty           (v_empty)
 	);
 
+	// output register stage between the queue and the pull mux
+	skid_buffer_fwft #(
+		.DATA_WIDTH      (DATA_WIDTH)
+	) u_skid (
+		.clk_i           (clk_i),
+		.rst_b_i         (rst_b_i & i_flush_b),
+
+		.wr_en_i         (~v_q_rd_data_valid),
+		.wr_data_i       (v_q_rd_data),
+		.full_o          (v_skid_full),
+
+		.rd_en_i         (v_rd_en),
+		.rd_data_o       (v_rd_data),
+		.empty_o         (v_empty)
+	);
+
 	sync_fifo_fwft #(
 		.ADDR_WIDTH      (ADDR_WIDTH),
 		.DATA_WIDTH      (DATA_WIDTH),
@@ -112,12 +134,12 @@ module samples_fifo_fwft #(
 		.wr_en_i      (v_wr_en),
 		.wr_data_i    (v_wr_data),
 
-		.rd_en_i      (v_rd_en),
-		.rd_data_o    (v_rd_data),
+		.rd_en_i      (~v_skid_full),
+		.rd_data_o    (v_q_rd_data),
 
 		.full_o       (v_full),
 		.almost_full_o(v_almost_full),
-		.empty_o      (v_empty)
+		.empty_o      (v_q_rd_data_valid)
 	);
 
 endmodule

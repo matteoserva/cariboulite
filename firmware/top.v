@@ -451,7 +451,7 @@ module top (
   samples_fifo_fwft #(
       .ADDR_WIDTH(11),
       .DATA_WIDTH(26),          // 13 + 13 for I and Q
-      .AFULL_KEEP_FREE(65)
+      .AFULL_KEEP_FREE(64)
   ) samples_fifo (
       .clk_i(w_clock_sys),
       .rst_b_i(i_rst_b),

@@ -95,8 +95,8 @@ static int caribou_smi_setup_settings (caribou_smi_st* dev, struct smi_settings 
     settings->read_hold_time = 0;
     settings->read_pace_time = 0;
 
-    settings->write_setup_time = 1;
-    settings->write_strobe_time = 5;
+    settings->write_setup_time = 3;
+    settings->write_strobe_time = 2;
     settings->write_hold_time = 1;
     settings->write_pace_time = 1;
 

@@ -90,9 +90,9 @@ static int caribou_smi_get_smi_settings(caribou_smi_st *dev, struct smi_settings
 //=========================================================================
 static int caribou_smi_setup_settings (caribou_smi_st* dev, struct smi_settings *settings, bool print)
 {
-    settings->read_setup_time = 0;
-    settings->read_strobe_time = 5;
-    settings->read_hold_time = 0;
+    settings->read_setup_time = 2;
+    settings->read_strobe_time = 3;
+    settings->read_hold_time = 1;
     settings->read_pace_time = 0;
 
     settings->write_setup_time = 3;

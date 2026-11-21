@@ -83,8 +83,8 @@ module top (
     input i_smi_soe_se,
     input i_smi_swe_srw,
     inout [7:0] io_smi_data,
-    output o_smi_write_req,
-    output o_smi_read_req,
+    output o_smi_dma_ack,
+    output o_smi_dma_req,
 
     // SPI
     input  i_mosi,
@@ -592,12 +592,12 @@ module top (
    * wrong naming. It's a dma req + dma ack. dma_req must be asserted before starting the transaction
    */
   wire control_smi_data_direction;
-  assign o_smi_read_req  =  (control_smi_data_direction) ? w_smi_read_req : w_smi_write_req;
+  assign o_smi_dma_req  =  (control_smi_data_direction) ? w_smi_read_req : w_smi_write_req;
   SB_IO #(
       .PIN_TYPE(6'b1010_01),
       .PULLUP  (1'b0)
   ) smi_ack_in (
-      .PACKAGE_PIN(o_smi_write_req),
+      .PACKAGE_PIN(o_smi_dma_ack),
       .OUTPUT_ENABLE(1'b0),
       .D_OUT_0(1'b0),
       .D_IN_0()

@@ -81,8 +81,8 @@ set_io o_led0		            A38
 set_io o_led1		            A39
 
 # SMI TO RPI
-set_io o_smi_write_req	        A19
-set_io o_smi_read_req	        B19
+set_io o_smi_dma_ack	        A19
+set_io o_smi_dma_req	        B19
 set_io i_smi_a2		            A48
 set_io i_smi_a3		            A47
 

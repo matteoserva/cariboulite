@@ -101,8 +101,10 @@ save samples to file or just prints statistics:
 
 send data to remote server as ishort pairs:
 ```
-./rx_test -f 102500000 -r 1000000 -c 1 - | socat - tcp:matteopc:2000
+./rx_test -f 102500000 -r 1000000 -c 1 - | socat - tcp:server_address:2000
 ```
+
+there is an example receiver at: `examples/gnuradio/cariboulite_tcp_rx.grc`
 
 ___
  _

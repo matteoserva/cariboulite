@@ -4,11 +4,12 @@
  * 
  */
 `include "lvds_clock_sync.v"
+`include "lvds_tx_interface.v"
 module lvds_tx (
     input        i_rst_b,
     input        i_ddr_clk,
     input        i_sys_clk,        // queue / FPGA clock, probed by lvds_clock_sync
-    output reg[1:0] o_ddr_data,
+    output       [1:0] o_ddr_data,
 
     // Link-domain FWFT port, fed by the cdc_bridge instance in top.v. The
     // sys -> link crossing lives in that bridge, so from here the queue looks
@@ -78,23 +79,13 @@ module lvds_tx (
       .o_data_sbe_ddr(w_data_sbe_ddr)
     );
 
-    /*
-        LVDS BUS OUTPUT
-    */
-
-    reg [32:0] r_fifo_shift;
-    always @(posedge i_ddr_clk) begin
-
-            o_ddr_data[1:0] <= {r_fifo_shift[32], r_fifo_shift[31]};
-            r_fifo_shift <= {r_fifo_shift[30:0], 2'd0};
-
-            if(w_data_sbe_ddr) begin
-                r_fifo_shift[31:0] <= r_fifo_data;
-            end
-
-    end
-
-
+    // LVDS bus output, the serializer that drives the pair
+    lvds_tx_interface lvds_tx_interface_inst (
+        .i_ddr_clk     (i_ddr_clk),
+        .i_data_sbe_ddr(w_data_sbe_ddr),
+        .i_frame       (r_fifo_data),
+        .o_ddr_data    (o_ddr_data)
+    );
 
     /*
         HEARTBEAT

@@ -62,6 +62,8 @@
 #include <linux/wait.h>
 #include <linux/poll.h>
 #include <linux/init.h>
+#include <linux/interrupt.h>
+#include <linux/of_irq.h>
 
 #include "smi_stream_dev.h"
 
@@ -99,7 +101,9 @@ struct bcm2835_smi_dev_instance
     int invalidate_rx_buffers;
     int invalidate_tx_buffers;
 	
-	unsigned int count_since_refresh;
+	int smi_irq;
+	bool rearm_allowed;
+	spinlock_t rearm_lock;
 	struct task_struct *reader_thread;
 	struct task_struct *writer_thread;
 	struct kfifo rx_fifo;
@@ -352,13 +356,47 @@ static void smi_refresh_dma_command(struct bcm2835_smi_dev_instance *inst, int n
 	//print_smil_registers_ext("refresh 1");
 	write_smi_reg(smi_inst, SMI_TRANSFER_MULTIPLIER*num_transfers, SMIL); //to avoid stopping and restarting
 	//print_smil_registers_ext("refresh 2");
-	// Start the transaction
+	// Start the transaction, and keep the DONE interrupt enabled so that the next
+	// expiry interrupts us instead of us having to notice it by polling.
 	smics_temp = read_smi_reg(smi_inst, SMICS);
-	smics_temp |= SMICS_START;
+	smics_temp |= SMICS_START | SMICS_INTD;
 	//smics_temp &= ~(SMICS_PVMODE);
 	write_smi_reg(smi_inst, smics_temp & 0xffff, SMICS);
-	inst->count_since_refresh = 0;
 	//print_smil_registers_ext("refresh 3");
+}
+
+static irqreturn_t smi_done_irq_handler(int irq, void *dev_id)
+{
+	struct bcm2835_smi_dev_instance *inst = dev_id;
+	struct bcm2835_smi_instance *smi_inst = inst->smi_inst;
+	unsigned long flags;
+	u32 smics;
+
+	if (!READ_ONCE(inst->rearm_allowed))
+		return IRQ_NONE;
+
+	spin_lock_irqsave(&inst->rearm_lock, flags);
+	smics = read_smi_reg(smi_inst, SMICS);
+	if (!(smics & SMICS_ACTIVE)) {
+		/* the 0xffff mask keeps the fifo threshold bits (16..23) untouched */
+		write_smi_reg(smi_inst, (smics | SMICS_DONE | SMICS_SETERR) & 0xffff, SMICS);
+		smi_refresh_dma_command(inst, DMA_BOUNCE_BUFFER_SIZE / 4);
+	}
+	spin_unlock_irqrestore(&inst->rearm_lock, flags);
+
+	return IRQ_HANDLED;
+}
+
+static void smi_done_irq_disable(struct bcm2835_smi_dev_instance *inst)
+{
+	struct bcm2835_smi_instance *smi_inst = inst->smi_inst;
+	unsigned long flags;
+	u32 smics;
+
+	spin_lock_irqsave(&inst->rearm_lock, flags);
+	smics = read_smi_reg(smi_inst, SMICS);
+	write_smi_reg(smi_inst, (smics & ~SMICS_INTD) & 0xffff, SMICS);
+	spin_unlock_irqrestore(&inst->rearm_lock, flags);
 }
 
 /***************************************************************************/
@@ -440,8 +478,6 @@ static void stream_smi_read_dma_callback(void *param)
 	uint8_t* buffer_pos;
 	
 	
-	smi_refresh_dma_command(inst, DMA_BOUNCE_BUFFER_SIZE/4);
-	
 	buffer_pos = (uint8_t*) smi_inst->bounce.buffer[0];
 	buffer_pos = &buffer_pos[ (DMA_BOUNCE_BUFFER_SIZE/4) * (inst->current_read_chunk % 4)];
 	if(kfifo_avail(&inst->rx_fifo) >=DMA_BOUNCE_BUFFER_SIZE/4)
@@ -465,36 +501,12 @@ static void stream_smi_read_dma_callback(void *param)
 	inst->current_read_chunk++;
 }
 
-static void stream_smi_check_and_restart(struct bcm2835_smi_dev_instance *inst)
-{
-	struct bcm2835_smi_instance *smi_inst = inst->smi_inst;
-	inst->count_since_refresh++;
-	if( (inst->count_since_refresh )>= SMI_TRANSFER_MULTIPLIER)
-	{
-		int i;
-		for(i = 0; i < 1000; i++)
-		{
-				if(!smi_is_active(smi_inst))
-					break;
-				udelay(1);
-		}
-		if(i == 1000)
-		{
-			print_smil_registers_ext(inst,"write dma callback errore 1000");
-		}
-		
-		smi_refresh_dma_command(inst, DMA_BOUNCE_BUFFER_SIZE/4);
-	
-	}
-}
-
 static void stream_smi_write_dma_callback(void *param)
 {
 	/* Notify the bottom half that a chunk is ready for user copy */
 	struct bcm2835_smi_dev_instance *inst = (struct bcm2835_smi_dev_instance *)param;
 	struct bcm2835_smi_instance *smi_inst = inst->smi_inst;
 	uint8_t* buffer_pos;
-	stream_smi_check_and_restart(inst);
 	
 	/* Refill the period that just completed. The cyclic DMA has already moved
 	 * on to the next period, so advancing the index first overwrote the period
@@ -573,6 +585,10 @@ int transfer_thread_init(struct bcm2835_smi_dev_instance *inst, enum dma_transfe
 	dev_info(inst->dev, "Enterred reader thread");
     inst->reader_thread_running = true;
 
+	/* no re-arm source may touch the peripheral while it is being set up */
+	WRITE_ONCE(inst->rearm_allowed, false);
+	smi_done_irq_disable(inst);
+
 	/* Disable the peripheral: */
 	if(smi_disable_sync(inst))
 	{
@@ -620,6 +636,14 @@ int transfer_thread_init(struct bcm2835_smi_dev_instance *inst, enum dma_transfe
 	}
 	smi_refresh_dma_command(inst, DMA_BOUNCE_BUFFER_SIZE/4);
 	BUSY_WAIT_WHILE_TIMEOUT(!smi_is_active(inst->smi_inst), 1000000U, success);
+	if (!success)
+		dev_warn(inst->dev, "transfer started but the smi is not active (smics %08x)\n",
+			 read_smi_reg(inst->smi_inst, SMICS));
+	else {
+		/* the armed length is SMI_TRANSFER_MULTIPLIER dma periods long: from here on
+		 * its DONE interrupt is what keeps it refilled */
+		WRITE_ONCE(inst->rearm_allowed, true);
+	}
 	print_smil_registers_ext(inst,"post init 0");
 	return errors;
 }
@@ -629,6 +653,12 @@ void transfer_thread_stop(struct bcm2835_smi_dev_instance *inst)
 	int errors = 0;
 	dev_info(inst->dev, "Reader state became idle, terminating dma %u %u", (inst->address_changed) ,errors);
 	print_smil_registers_ext(inst,"thread stop 0");
+
+	/* first cut off every re-arm source, so the DONE interrupt cannot start a
+	 * transfer that is on its way out */
+	WRITE_ONCE(inst->rearm_allowed, false);
+	smi_done_irq_disable(inst);
+
 	spin_lock(&inst->smi_inst->transaction_lock);
     dmaengine_terminate_sync(inst->smi_inst->dma_chan);
     spin_unlock(&inst->smi_inst->transaction_lock);
@@ -1165,7 +1195,28 @@ static int smi_stream_dev_probe(struct platform_device *pdev)
 	err = smi_stream_init_buffers(inst);
 	if(err)
 		goto err_clear_all;
-	
+
+	spin_lock_init(&inst->rearm_lock);
+	inst->rearm_allowed = false;
+
+	inst->smi_irq = irq_of_parse_and_map(smi_node, 0);
+	if (inst->smi_irq <= 0)
+	{
+		err = -ENXIO;
+		dev_err(dev, "could not map the smi DONE interrupt\n");
+		goto err_clear_all;
+	}
+
+	err = devm_request_irq(dev, inst->smi_irq, smi_done_irq_handler, 0,
+			       "smi-stream-done", inst);
+	if (err)
+	{
+		dev_err(dev, "could not request the smi DONE interrupt %d (%d)\n",
+			inst->smi_irq, err);
+		goto err_clear_all;
+	}
+	dev_info(dev, "smi done interrupt: irq %d\n", inst->smi_irq);
+
 	smi_setup_clock(inst->smi_inst);
 
 	// Streaming instance initializations
@@ -1212,6 +1263,9 @@ static int smi_stream_dev_remove(struct platform_device *pdev)
 		
 	if (inst->reader_thread != NULL) kthread_stop(inst->reader_thread);
     inst->reader_thread = NULL;	
+
+	WRITE_ONCE(inst->rearm_allowed, false);
+	smi_done_irq_disable(inst);
 	
 	smi_stream_clear_buffers(inst);
 	

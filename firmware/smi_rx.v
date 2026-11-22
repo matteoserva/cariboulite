@@ -33,8 +33,6 @@ module smi_rx
         tx_state_third  = 2'b10,
         tx_state_fourth = 2'b11;
 
-    reg [12:0] r_i13;        // I[15:3], assembled over the first two bytes
-    reg [4:0] r_mark_low;    // I[7:3] or Q[7:3], held across one byte
     reg [1:0] tx_reg_state;
     reg modem_tx_ctrl;
     reg cond_tx_ctrl;
@@ -46,13 +44,17 @@ module smi_rx
     assign o_tx_fifo_push = (r_fifo_push_toggle_sync[2] ^ r_fifo_push_toggle_sync[1]);
     assign swe_and_reset = i_rst_b & i_smi_swe_srw;
 
+    reg  [23:0] r_smi_data_in;
+    wire [31:0] w_full_smi_word = {i_smi_data_in, r_smi_data_in};
+
+    always @(negedge swe_and_reset)
+        r_smi_data_in <= {i_smi_data_in, r_smi_data_in[23:8]};
+
     always @(negedge swe_and_reset)
     begin
         if (i_rst_b == 1'b0) begin
             tx_reg_state <= tx_state_first;
             w_fifo_push_toggle <= 1'b0;
-            r_i13 <= 13'd0;
-            r_mark_low <= 5'd0;
             o_tx_fifo_pushed_data <= 26'h000000;
             modem_tx_ctrl <= 1'b0;
             cond_tx_ctrl <= 1'b0;
@@ -63,7 +65,6 @@ module smi_rx
                 tx_state_first: 
                 begin
                     if (i_smi_data_in[0] == 1'b1) begin
-                        r_mark_low <= i_smi_data_in[7:3];
                         // the flags the packed variant of the host format would
                         // carry; the active host format (0xfffefffe | 1) puts real
                         // I data in these two bits, so this is a hook, nothing more
@@ -81,15 +82,12 @@ module smi_rx
                 //----------------------------------------------
                 tx_state_second: 
                 begin
-                        // I[15:3] complete, keep it until the Q half is
-                        r_i13 <= {i_smi_data_in[7:0], r_mark_low};
                         tx_reg_state <= tx_state_third;
                 end
                 //----------------------------------------------
                 tx_state_third: 
                 begin
                     if (i_smi_data_in[0] == 1'b0) begin
-                        r_mark_low <= i_smi_data_in[7:3];
                         tx_reg_state <= tx_state_fourth;
                     end else begin
                         // marker where the third byte should be: out of step, restart
@@ -100,9 +98,9 @@ module smi_rx
                 //----------------------------------------------
                 tx_state_fourth: 
                 begin
-                        // one complex sample, 13 bits per component, I in the upper
-                        // half: the LVDS frame sends I first, on the I sync bits
-                        o_tx_fifo_pushed_data <= {r_i13, i_smi_data_in[7:0], r_mark_low};
+                        // one complex sample straight out of the assembled word, I in
+                        // the upper half: the LVDS frame sends I first, on the I sync bits
+                        o_tx_fifo_pushed_data <= {w_full_smi_word[15:3], w_full_smi_word[31:19]};
                         w_fifo_push_toggle <= ~w_fifo_push_toggle;
                         o_cond_tx <= cond_tx_ctrl;
                         tx_reg_state <= tx_state_first;

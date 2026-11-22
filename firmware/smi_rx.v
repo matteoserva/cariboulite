@@ -8,9 +8,6 @@ module smi_rx
     input               i_rst_b,
     input               i_sys_clk,        // FPGA Clock
 
-
-
-    
     output              o_tx_fifo_push,
     output reg [25:0]   o_tx_fifo_pushed_data,
     input               i_tx_fifo_full,
@@ -21,8 +18,6 @@ module smi_rx
     input [7:0]         i_smi_data_in,
     output              o_smi_write_req
     );
-
-    reg o_cond_tx;
     
     // -----------------------------------------
     // TX SIDE
@@ -34,8 +29,6 @@ module smi_rx
         tx_state_fourth = 2'b11;
 
     reg [1:0] tx_reg_state;
-    reg modem_tx_ctrl;
-    reg cond_tx_ctrl;
     reg [2:0] r_fifo_push_toggle_sync;  // w_fifo_push_toggle, in the sys_clk domain
     reg w_fifo_push_toggle;
     wire swe_and_reset;
@@ -56,8 +49,6 @@ module smi_rx
             tx_reg_state <= tx_state_first;
             w_fifo_push_toggle <= 1'b0;
             o_tx_fifo_pushed_data <= 26'h000000;
-            modem_tx_ctrl <= 1'b0;
-            cond_tx_ctrl <= 1'b0;
             //cnt <= 0;
         end else begin
             case (tx_reg_state)
@@ -65,18 +56,7 @@ module smi_rx
                 tx_state_first: 
                 begin
                     if (i_smi_data_in[0] == 1'b1) begin
-                        // the flags the packed variant of the host format would
-                        // carry; the active host format (0xfffefffe | 1) puts real
-                        // I data in these two bits, so this is a hook, nothing more
-                        modem_tx_ctrl <= i_smi_data_in[6];
-                        cond_tx_ctrl <= i_smi_data_in[5];
                         tx_reg_state <= tx_state_second;
-                    end else begin
-                        // if from some reason we are in the first byte stage and we got
-                        // a byte without '1' on its MSB, that means that we are not synced
-                        // so push a "sync" word into the modem.
-                        cond_tx_ctrl <= 1'b0;
-                        modem_tx_ctrl <= 1'b0;
                     end
                 end
                 //----------------------------------------------
@@ -102,7 +82,6 @@ module smi_rx
                         // the upper half: the LVDS frame sends I first, on the I sync bits
                         o_tx_fifo_pushed_data <= {w_full_smi_word[15:3], w_full_smi_word[31:19]};
                         w_fifo_push_toggle <= ~w_fifo_push_toggle;
-                        o_cond_tx <= cond_tx_ctrl;
                         tx_reg_state <= tx_state_first;
                 end
             endcase

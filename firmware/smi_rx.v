@@ -38,24 +38,19 @@ module smi_rx
     reg [1:0] tx_reg_state;
     reg modem_tx_ctrl;
     reg cond_tx_ctrl;
-    reg r_fifo_push;
-    reg r_fifo_push_1;
-    reg w_fifo_push_trigger;
+    reg [2:0] r_fifo_push_toggle_sync;  // w_fifo_push_toggle, in the sys_clk domain
+    reg w_fifo_push_toggle;
     wire swe_and_reset;
     
     assign o_smi_write_req = !i_tx_fifo_almost_full;
-    // rising edge only. r_fifo_push is a level that goes up when a sample is
-    // complete and down one byte later when the next group starts, and with one
-    // push per group an XOR of the two delays would strobe on both, pushing every
-    // sample twice
-    assign o_tx_fifo_push = r_fifo_push & ~r_fifo_push_1 & ~i_tx_fifo_full;
+    assign o_tx_fifo_push = (r_fifo_push_toggle_sync[2] ^ r_fifo_push_toggle_sync[1]);
     assign swe_and_reset = i_rst_b & i_smi_swe_srw;
 
     always @(negedge swe_and_reset)
     begin
         if (i_rst_b == 1'b0) begin
             tx_reg_state <= tx_state_first;
-            w_fifo_push_trigger <= 1'b0;
+            w_fifo_push_toggle <= 1'b0;
             r_i13 <= 13'd0;
             r_mark_low <= 5'd0;
             o_tx_fifo_pushed_data <= 26'h000000;
@@ -67,7 +62,6 @@ module smi_rx
                 //----------------------------------------------
                 tx_state_first: 
                 begin
-                    w_fifo_push_trigger <= 1'b0;
                     if (i_smi_data_in[0] == 1'b1) begin
                         r_mark_low <= i_smi_data_in[7:3];
                         // the flags the packed variant of the host format would
@@ -109,7 +103,7 @@ module smi_rx
                         // one complex sample, 13 bits per component, I in the upper
                         // half: the LVDS frame sends I first, on the I sync bits
                         o_tx_fifo_pushed_data <= {r_i13, i_smi_data_in[7:0], r_mark_low};
-                        w_fifo_push_trigger <= 1'b1;
+                        w_fifo_push_toggle <= ~w_fifo_push_toggle;
                         o_cond_tx <= cond_tx_ctrl;
                         tx_reg_state <= tx_state_first;
                 end
@@ -120,11 +114,9 @@ module smi_rx
     always @(posedge i_sys_clk)
     begin
         if (i_rst_b == 1'b0) begin
-            r_fifo_push <= 1'b0;
-            r_fifo_push_1 <= 1'b0;
+            r_fifo_push_toggle_sync <= 3'b000;
         end else begin
-            r_fifo_push <= w_fifo_push_trigger;
-            r_fifo_push_1 <= r_fifo_push;
+            r_fifo_push_toggle_sync <= {r_fifo_push_toggle_sync[1:0], w_fifo_push_toggle};
         end
     end
 

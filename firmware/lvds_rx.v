@@ -9,94 +9,43 @@ module lvds_rx (
     output     [1:0]  o_debug_state
 );
 
-  // Internal FSM States
-  localparam state_idle = 2'b00, state_i_phase = 2'b01, state_q_sync = 2'b10, state_q_phase = 2'b11;
 
-  // Modem sync symbols
-  localparam modem_i_sync = 2'b10, modem_q_sync = 2'b01;
 
-  // Internal Registers
-  reg [1:0] r_state_if;
-  reg [2:0] r_phase_count;
-  reg r_sync_input;
-  reg r_sample_done;      // one i_ddr_clk cycle: the frame word below is complete
-  assign o_debug_state = r_state_if;
-
-  // Initial conditions
-  initial begin
-    r_state_if = state_idle;
-    r_phase_count = 3'b111;
-  end
+  reg [3:0] r_phase_count;
 
   reg [35:0] r_fifo_data;
   always @(posedge i_ddr_clk) begin
     r_fifo_data  <= {r_fifo_data[33:0], i_ddr_data};
   end
 
-  wire [25:0] w_frame_word = {r_fifo_data[31:20], r_fifo_data[19],
-                              r_fifo_data[15:4],  r_fifo_data[3]};
+  wire [25:0] w_frame_word = {r_fifo_data[27:15],r_fifo_data[13:1]};
 
-  reg [25:0] r_hold;
-  reg        r_push;
+  reg r_sample_ready;
 
-  assign o_fifo_data = r_hold;
-  assign o_fifo_push = r_push;
+  assign o_fifo_data = w_frame_word;
+  assign o_fifo_push = r_sample_ready;
 
-  // Main Process
-  always @(posedge i_ddr_clk or negedge i_rst_b) begin
+  // bus synchronizer
+always @(posedge i_ddr_clk or negedge i_rst_b) begin
     if (i_rst_b == 1'b0) begin
-      r_state_if <= state_idle;
-      r_sample_done <= 1'b0;
-      r_phase_count <= 3'b000;
-      r_sync_input <= 1'b0;
-      r_hold <= 26'd0;
-      r_push <= 1'b0;
+      r_phase_count <= 4'b0000;
+      r_sample_ready <= 1'b0;
     end else begin
       r_phase_count <= r_phase_count + 1;
-      case (r_state_if)
-        state_idle: begin
-          if (r_fifo_data[1:0] == modem_i_sync) begin
-            r_state_if   <= state_i_phase;
-            
-            r_sync_input <= i_sync_input;  // mark the sync input for this sample
-          end 
-          r_phase_count <= 3'b001;
-          r_sample_done <= 1'b0;
+      r_sample_ready <= 1'b0;
+      // check phase
+      if (r_phase_count[2:0] == 3'b000) begin
+        if ( i_ddr_data != {~r_phase_count[3],r_phase_count[3]} ) begin
+          r_phase_count <= 0;
         end
-
-        state_i_phase: begin
-          if (r_phase_count == 3'b111) begin
-            r_state_if <= state_q_sync;
-          end
-          r_sample_done <= 1'b0;
-          
-        end
-
-        state_q_sync: begin
-          if (r_fifo_data[1:0] == modem_q_sync) begin
-              r_state_if <= state_q_phase;
-          end else begin
-              r_state_if <= state_idle;
-          end
-        end
-        
-        state_q_phase: begin
-          if (r_phase_count == 3'b111) begin
-            
-            r_state_if  <= state_idle;
-            r_sample_done <= 1'b1;
-          end else begin
-            r_sample_done <= 1'b0;
-          end
-        end
-      endcase
-
-      r_push <= 1'b0;
-      if (r_sample_done) begin
-        r_hold <= w_frame_word;
-        r_push <= 1'b1;
       end
+      if ( r_phase_count == 4'b1111) begin
+         r_sample_ready <= 1'b1;
+      end
+
     end
   end
+
+
 
 endmodule

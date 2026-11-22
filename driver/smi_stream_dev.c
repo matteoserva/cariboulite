@@ -55,7 +55,6 @@
 #include <linux/fs.h>
 #include <linux/cdev.h>
 #include <linux/aio.h>
-#include <linux/kthread.h>
 #include <linux/delay.h>
 #include <linux/mutex.h>
 #include <linux/kfifo.h>
@@ -104,8 +103,6 @@ struct bcm2835_smi_dev_instance
 	int smi_irq;
 	bool rearm_allowed;
 	spinlock_t rearm_lock;
-	struct task_struct *reader_thread;
-	struct task_struct *writer_thread;
 	struct kfifo rx_fifo;
 	struct kfifo tx_fifo;
 	uint8_t* rx_fifo_buffer;
@@ -119,10 +116,6 @@ struct bcm2835_smi_dev_instance
 	uint32_t counter_missed;
 	bool readable;
 	bool writeable;
-    bool reader_thread_running;
-    bool writer_thread_running;
-    bool reader_waiting_sema;
-    bool writer_waiting_sema;
 };
 
 
@@ -132,11 +125,10 @@ ssize_t stream_smi_user_dma(	struct bcm2835_smi_instance *inst,
 								struct bcm2835_smi_bounce_info **bounce, 
                                 int buff_num);
 
-int writer_thread_init(struct bcm2835_smi_dev_instance *inst);
-int transfer_thread_init(struct bcm2835_smi_dev_instance *inst, enum dma_transfer_direction dir,dma_async_tx_callback callback);
+int smi_transfer_start(struct bcm2835_smi_dev_instance *inst, enum dma_transfer_direction dir,dma_async_tx_callback callback);
 static void stream_smi_read_dma_callback(void *param);
 static void stream_smi_write_dma_callback(void *param);
-void transfer_thread_stop(struct bcm2835_smi_dev_instance *inst);
+void smi_transfer_stop(struct bcm2835_smi_dev_instance *inst);
 void print_smil_registers(struct bcm2835_smi_dev_instance *inst);
 
 
@@ -252,7 +244,7 @@ static long set_state(struct bcm2835_smi_dev_instance *inst,smi_stream_state_en 
 		//exiting from current state
 		if (inst->state == smi_stream_tx_channel)
 		{
-			transfer_thread_stop(inst);
+			smi_transfer_stop(inst);
 			// drop any samples still queued for tx, so they are not
 			// transmitted on a future tx restart (the dma consumer is
 			// stopped here, so reset_out is safe against a concurrent
@@ -262,7 +254,7 @@ static long set_state(struct bcm2835_smi_dev_instance *inst,smi_stream_state_en 
 		}
 		else
 		{
-			transfer_thread_stop(inst);
+			smi_transfer_stop(inst);
 		}
 		if(smi_is_active(inst->smi_inst))
 		{
@@ -280,11 +272,11 @@ static long set_state(struct bcm2835_smi_dev_instance *inst,smi_stream_state_en 
 		bcm2835_smi_set_address(inst->smi_inst, new_address);
 		if (new_state == smi_stream_tx_channel)
 		{
-			ret = transfer_thread_init(inst,DMA_MEM_TO_DEV,stream_smi_write_dma_callback);
+			ret = smi_transfer_start(inst,DMA_MEM_TO_DEV,stream_smi_write_dma_callback);
 		}
 		else
 		{
-			ret = transfer_thread_init(inst,DMA_DEV_TO_MEM,stream_smi_read_dma_callback);
+			ret = smi_transfer_start(inst,DMA_DEV_TO_MEM,stream_smi_read_dma_callback);
 		}
 		
 		if(!ret)
@@ -491,10 +483,8 @@ static void stream_smi_read_dma_callback(void *param)
 	
 	if(!(inst->current_read_chunk % 100 ))
 		{
-			dev_info(inst->dev,"init programmed read. missed: %u, sema %u",inst->counter_missed,smi_inst->bounce.callback_sem.count);
+			dev_info(inst->dev,"init programmed read. missed: %u",inst->counter_missed);
 		}
-	
-	up(&smi_inst->bounce.callback_sem);
 	
 	inst->readable = true;
 	wake_up_interruptible(&inst->poll_event);
@@ -530,10 +520,8 @@ static void stream_smi_write_dma_callback(void *param)
 	
 	if(!(inst->current_read_chunk % 111 ))
 		{
-			dev_info(inst->dev,"init programmed write. missed: %u, sema %u, val %08X",inst->counter_missed,smi_inst->bounce.callback_sem.count,*(uint32_t*) &buffer_pos[0]);
+			dev_info(inst->dev,"init programmed write. missed: %u, val %08X",inst->counter_missed,*(uint32_t*) &buffer_pos[0]);
 		}
-	
-	up(&smi_inst->bounce.callback_sem);
 	
 	inst->writeable = true;
 	wake_up_interruptible(&inst->poll_event);
@@ -571,19 +559,18 @@ static struct dma_async_tx_descriptor *stream_smi_dma_init_cyclic(struct bcm2835
 
 /****************************************************************************
 *
-*   transfer thread functions
+*   programmed transfer start / stop
 *
 ***************************************************************************/
 
-int transfer_thread_init(struct bcm2835_smi_dev_instance *inst, enum dma_transfer_direction dir,dma_async_tx_callback callback)
+int smi_transfer_start(struct bcm2835_smi_dev_instance *inst, enum dma_transfer_direction dir,dma_async_tx_callback callback)
 {
 
     unsigned int errors = 0;
 	int ret;
 	int success;
 	
-	dev_info(inst->dev, "Enterred reader thread");
-    inst->reader_thread_running = true;
+	dev_info(inst->dev, "transfer start (%s)", (dir == DMA_MEM_TO_DEV) ? "tx" : "rx");
 
 	/* no re-arm source may touch the peripheral while it is being set up */
 	WRITE_ONCE(inst->rearm_allowed, false);
@@ -596,8 +583,6 @@ int transfer_thread_init(struct bcm2835_smi_dev_instance *inst, enum dma_transfe
 	}
 	write_smi_reg(inst->smi_inst, 0, SMIL);
 	
-	sema_init(&inst->smi_inst->bounce.callback_sem, 0);
-
 	// start from a clean bounce buffer (no stale samples from a previous run)
 	smi_clear_bounce_buffer(inst);
 	
@@ -648,11 +633,11 @@ int transfer_thread_init(struct bcm2835_smi_dev_instance *inst, enum dma_transfe
 	return errors;
 }
 
-void transfer_thread_stop(struct bcm2835_smi_dev_instance *inst)
+void smi_transfer_stop(struct bcm2835_smi_dev_instance *inst)
 {
 	int errors = 0;
-	dev_info(inst->dev, "Reader state became idle, terminating dma %u %u", (inst->address_changed) ,errors);
-	print_smil_registers_ext(inst,"thread stop 0");
+	dev_info(inst->dev, "transfer stop, terminating dma %u %u", (inst->address_changed) ,errors);
+	print_smil_registers_ext(inst,"transfer stop 0");
 
 	/* first cut off every re-arm source, so the DONE interrupt cannot start a
 	 * transfer that is on its way out */
@@ -663,13 +648,11 @@ void transfer_thread_stop(struct bcm2835_smi_dev_instance *inst)
     dmaengine_terminate_sync(inst->smi_inst->dma_chan);
     spin_unlock(&inst->smi_inst->transaction_lock);
 	
-	dev_info(inst->dev, "Reader state became idle, terminating smi transaction");
+	dev_info(inst->dev, "transfer stop, terminating smi transaction");
 	smi_disable_sync(inst);
 	bcm2835_smi_set_regs_from_settings(inst->smi_inst);
 	
-	dev_info(inst->dev, "Left reader thread");
-    inst->reader_thread_running = false;
-    inst->reader_waiting_sema = false;
+	dev_info(inst->dev, "transfer stopped");
 	return ;
 }
 
@@ -1034,10 +1017,6 @@ static const struct file_operations smi_stream_fops =
 static int smi_stream_init_buffers(struct bcm2835_smi_dev_instance *inst)
 {
 	
-	// preinit the thread handlers to NULL
-	inst->reader_thread = NULL;
-	inst->writer_thread = NULL;
-
 	// create the data fifo ( N x dma_bounce size )
 	// we want this fifo to be deep enough to allow the application react without
 	// loosing stream elements
@@ -1065,16 +1044,11 @@ static int smi_stream_init_buffers(struct bcm2835_smi_dev_instance *inst)
 
 static void smi_stream_clear_buffers(struct bcm2835_smi_dev_instance *inst)
 {
-	if (inst->reader_thread != NULL) kthread_stop(inst->reader_thread);
-	if (inst->writer_thread != NULL) kthread_stop(inst->writer_thread);
 	if (inst->rx_fifo_buffer) vfree(inst->rx_fifo_buffer);
 	if (inst->tx_fifo_buffer) vfree(inst->tx_fifo_buffer);
 
 	inst->rx_fifo_buffer = NULL;
     	inst->tx_fifo_buffer = NULL;
-	inst->reader_thread = NULL;
-    	inst->writer_thread = NULL;
-
 }
 
 static int smi_stream_dev_probe(struct platform_device *pdev)
@@ -1220,25 +1194,17 @@ static int smi_stream_dev_probe(struct platform_device *pdev)
 	smi_setup_clock(inst->smi_inst);
 
 	// Streaming instance initializations
-	inst->reader_thread = NULL;
-	inst->writer_thread = NULL;
     inst->invalidate_rx_buffers = 0;
     inst->invalidate_tx_buffers = 0;
 	init_waitqueue_head(&inst->poll_event);
 	inst->readable = false;
 	inst->writeable = false;
-    inst->reader_thread_running = false;
-    inst->writer_thread_running = false;
-    inst->reader_waiting_sema = false;
-    inst->writer_waiting_sema = false;
 	mutex_init(&inst->read_lock);
 	mutex_init(&inst->write_lock);
 	spin_lock_init(&inst->state_lock);
 	
-	//inst->reader_thread = kthread_create(test_thread_stream_function, NULL, "smi-test-thread"); 
 	platform_set_drvdata(pdev, inst);
 	dev_info(inst->dev, "initialised");
-	//wake_up_process(inst->reader_thread); 
 	return 0;
 	
 	err_clear_all:
@@ -1261,9 +1227,6 @@ static int smi_stream_dev_remove(struct platform_device *pdev)
 {
 	struct bcm2835_smi_dev_instance *inst=platform_get_drvdata(pdev);
 		
-	if (inst->reader_thread != NULL) kthread_stop(inst->reader_thread);
-    inst->reader_thread = NULL;	
-
 	WRITE_ONCE(inst->rearm_allowed, false);
 	smi_done_irq_disable(inst);
 	

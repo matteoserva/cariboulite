@@ -33,10 +33,10 @@ module lvds_tx (
     // STATES and PARAMS
     localparam
         tx_state_init    = 4'b0000,
+        tx_state_wait    = 4'b1000,
         tx_state_sync    = 4'b0001,
-        tx_state_pretx   = 4'b0010,
-        tx_state_tx      = 4'b0100,
-        tx_state_debugtx = 4'b1000;
+        tx_state_bubble  = 4'b0010,
+        tx_state_tx      = 4'b0100; 
 
     localparam sync_duration_frames = 8'd10;   // at least 2.5usec
     localparam zero_frame =   32'b00000000_00000000_00000000_00000000;
@@ -51,12 +51,9 @@ module lvds_tx (
     reg [3:0] r_state;
 
     // the frame being assembled, link domain
-    reg [31:0] r_fifo_data;
+    wire [31:0] r_fifo_data;
+    reg        r_parallel_load; // load data in the deserializer
 
-  // Initial conditions
-  initial begin
-        r_fifo_data <= zero_frame;
-  end
 
     // the payload states are only entered with a sample on the port, so the
     // link side is idle whenever the queue is
@@ -66,7 +63,7 @@ module lvds_tx (
     // one cycle consume strobe, issued exactly where the word is built into
     // the frame: tx_state_pretx lasts a single clock, and it is only entered
     // with the bridge non empty
-    assign o_fifo_pull = (r_state == tx_state_pretx);
+    assign o_fifo_pull = (r_state == tx_state_tx);
     assign o_debug_word = {i_sample_gap,r_state};
 
     wire lvds_ready_syncd;
@@ -82,7 +79,7 @@ module lvds_tx (
     // LVDS bus output, the serializer that drives the pair
     lvds_tx_interface lvds_tx_interface_inst (
         .i_ddr_clk     (i_ddr_clk),
-        .i_data_sbe_ddr(w_data_sbe_ddr),
+        .i_data_sbe_ddr(r_parallel_load),
         .i_frame       (r_fifo_data),
         .o_ddr_data    (o_ddr_data)
     );
@@ -100,55 +97,50 @@ module lvds_tx (
     end
     assign o_heartbeat = r_heartbeat;
 
+  wire [31:0] w_data_frame;
+  assign w_data_frame = {({2'b00, i_fifo_data[25:13], 1'b0} | sync_frame[31:16]),
+                                    ({2'b00, i_fifo_data[12:0],  1'b0} | sync_frame[15:0])};
+
+  assign r_fifo_data = (r_state == tx_state_tx)? w_data_frame : zero_frame;
 
   always @(posedge i_ddr_clk) begin
     if (lvds_ready_syncd == 1'b0) begin
-            r_state <= tx_state_init;
-            r_fifo_data <= zero_frame;
+            r_state <= tx_state_init;            
             r_sync_count <= 8'd200;
+            r_parallel_load <= 1'b0;
     end else begin
+        r_parallel_load <= w_data_sbe_ddr;
         case (r_state)
             tx_state_init:
                 if( !i_fifo_empty) begin
                     r_state <= tx_state_sync;
                 end
-             tx_state_sync:
-             begin
-                        r_fifo_data <= zero_frame;
-
-                        if( i_fifo_empty == 1'b1 /*&& i_debug_lb == 1'b0*/  ) begin
-                            r_sync_count <= sync_duration_frames;
-                        end else if (r_sync_count == 8'd0) begin
-                                // the burst has data and the sync run is over,
-                                // and the sample it needs is on the port already
-                                r_state <= tx_state_pretx;
-                        end else if (w_data_sbe_ddr) begin
-                            r_sync_count <= r_sync_count - 1;
-                        end
-
-             end
-             tx_state_pretx:
-             begin
-                    r_state <= tx_state_tx;
-                    r_fifo_data <= {({2'b00, i_fifo_data[25:13], 1'b0} | sync_frame[31:16]),
-                                    ({2'b00, i_fifo_data[12:0],  1'b0} | sync_frame[15:0])};
-             end
-
-             tx_state_tx:
-             begin
-                    r_state <= tx_state_debugtx;
-             end
-
-             tx_state_debugtx:
-             begin
-
-
+            tx_state_wait:
                 if (w_data_sbe_ddr) begin
-                    r_state <= tx_state_sync;
+                    if (r_sync_count > 0) begin
+                        r_state <= tx_state_sync;
+                    end else if ( i_fifo_empty == 1'b1) begin
+                        r_state <= tx_state_bubble;
+                    end else begin
+                        r_state <= tx_state_tx;
+                    end
                 end
-                r_sync_count <= {4'd0,i_sample_gap};
+
+            tx_state_sync:
+             begin   
+                    r_sync_count <= r_sync_count - 1;  
+                    r_state <= tx_state_wait;
+             end
+            tx_state_bubble:
+             begin
+                    r_state <= tx_state_wait;  
              end
 
+            tx_state_tx:
+             begin                    
+                    r_state <= tx_state_wait;
+                    r_sync_count <= {4'd0,i_sample_gap};
+             end
 
         endcase
    end

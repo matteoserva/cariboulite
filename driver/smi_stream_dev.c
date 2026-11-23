@@ -1005,7 +1005,7 @@ static unsigned int smi_stream_poll(struct file *filp, struct poll_table_struct 
 		mask |= ( POLLIN | POLLRDNORM );
 	}
 	
-	if (!kfifo_is_full(&inst->rx_fifo))
+	if (!kfifo_is_full(&inst->tx_fifo))
 	{
         //dev_info(inst->dev, "poll_wait result => writeable=%d", inst->writeable);
 		inst->writeable = false;

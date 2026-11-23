@@ -55,7 +55,7 @@ typedef struct
     int test_pattern;
     double frequency;
     float rate;
-    float gain;
+    int gain;
     float ppm_error;
     size_t samples_to_write;
 
@@ -134,7 +134,7 @@ static void usage(void)
 		"Usage:\t-c the TX channel to use (0: low, 1: high)\n"
 		"\t-f frequency [Hz]\n"
 		"\t[-r sample rate (default: 4000000)]\n"
-		"\t[-g gain 0..69, -1 for agc (default: 0)]\n"
+		"\t[-g tx power [dBm] (default: 0; S1G clamped to -14..14, HiF to -12..14)]\n"
 		"\t[-p ppm_error (default: 0)]\n"
 		"\t[-n number of samples to write (default: 0, stop at end of input)]\n"
 		"\t[-t test pattern to transmit (default: 0 = from input file)]:\n"
@@ -252,10 +252,10 @@ static int check_inputs(void)
         return -1;
     }
 
-    if ((state.gain < 0 || state.gain > 23.0*3.0) && state.gain != -1)
+    if (state.gain < (state.tx_channel == 0 ? -14 : -12) || state.gain > 14)
     {
-        ZF_LOGE("Tx channel gain %.0f is incompatible (legal range: [%.0f .. %.0f] dB, or -1 for agc)", state.gain,
-            0.0, 23.0*3.0);
+        ZF_LOGE("Tx power %d dBm is incompatible (legal range: [%d .. %d] dBm)", state.gain,
+            (state.tx_channel == 0 ? -14 : -12), 14);
         return -1;
     }
 
@@ -281,7 +281,7 @@ int analyze_arguments(int argc, char *argv[])
 			state.rate = atof(optarg);
 			break;
 		case 'g':
-			state.gain = (int)(atof(optarg));
+			state.gain = atoi(optarg);
 			break;
 		case 'p':
 			state.ppm_error = atof(optarg);
@@ -312,7 +312,7 @@ int analyze_arguments(int argc, char *argv[])
     }
     if (argc > optind) state.filename = argv[optind];
 
-    printf("TX channel: %d, frequency: %.1f Hz, rate: %.0f, gain: %.0f, samples: %s, source: %s\n",
+    printf("TX channel: %d, frequency: %.1f Hz, rate: %.0f, tx power: %d dBm, samples: %s, source: %s\n",
             state.tx_channel, state.frequency, state.rate, state.gain,
             state.sample_infinite ? "unlimited" : "limited",
             state.test_pattern == 0 ? state.filename :
@@ -404,7 +404,6 @@ int main(int argc, char *argv[])
     cariboulite_radio_set_frequency(state.radio, true, &state.frequency);
     if (state.test_pattern == 1)
         cariboulite_radio_set_cw_outputs(state.radio, false, true);
-    cariboulite_radio_set_tx_power(state.radio, 0);
     cariboulite_radio_sync_information(state.radio);
     if (state.rate < 3900000)
     {
@@ -415,6 +414,10 @@ int main(int argc, char *argv[])
     {
         cariboulite_radio_set_tx_samp_cutoff(state.radio, cariboulite_radio_rx_sample_rate_4000khz, cariboulite_radio_rx_f_cut_0_75_half_fs);
     }
+
+    /* must come after the cutoff setter above: it rewrites the PA register raw */
+    cariboulite_radio_set_tx_power(state.radio, state.gain);
+
     cariboulite_radio_activate_channel(state.radio, cariboulite_channel_dir_tx, true);
 
     // Open the input file for reading (only the default mode streams input)

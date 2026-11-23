@@ -23,7 +23,7 @@ input is needed at all.
 | `-c`   | TX channel (0: low, 1: high) | 0 |
 | `-f`   | frequency [Hz] | 915e6 |
 | `-r`   | sample rate [SPS] | 4000000 |
-| `-g`   | gain 0..69, -1 = agc | 0 |
+| `-g`   | tx power [dBm] (S1G: -14..14, HiF: -12..14) | 0 |
 | `-p`   | ppm error | 0 |
 | `-n`   | number of samples to write | 0 (stream until end of input) |
 | `-t`   | test pattern: 0 = from input, 1 = CW, 2 = NBFM | 0 |

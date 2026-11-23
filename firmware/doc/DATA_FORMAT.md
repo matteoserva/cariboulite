@@ -30,7 +30,7 @@ uint32_t sample; //i in lower bits, q in higher bits
 
 
 before sending to SMI it applies the following transformation:
-sample[31:0] = (sample[31:0] & 0xfffefffe) | 0x00000001
+sample[31:0] = (sample[31:0] & 0xfff8fff8) | 0x00000001
 
 when receiving from SMI it applies
 sample[31:0] = sample[31:0] & 0xfff8fff8

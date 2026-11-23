@@ -462,6 +462,27 @@ print_smil_registers_ext(inst,"init 4");
 *
 ***************************************************************************/
 
+#define SMI_SAMPLE_MASK   0xfff8fff8u
+#define SMI_SAMPLE_MARKER 0x00000001u
+
+static void smi_transform_tx(uint8_t *buf, size_t len)
+{
+	uint32_t *w = (uint32_t *)buf;
+	size_t i, n = len / sizeof(uint32_t);
+
+	for (i = 0; i < n; i++)
+		w[i] = (w[i] & SMI_SAMPLE_MASK) | SMI_SAMPLE_MARKER;
+}
+
+static void smi_transform_rx(uint8_t *buf, size_t len)
+{
+	uint32_t *w = (uint32_t *)buf;
+	size_t i, n = len / sizeof(uint32_t);
+
+	for (i = 0; i < n; i++)
+		w[i] &= SMI_SAMPLE_MASK;
+}
+
 static void stream_smi_read_dma_callback(void *param)
 {
 	/* Notify the bottom half that a chunk is ready for user copy */
@@ -474,6 +495,8 @@ static void stream_smi_read_dma_callback(void *param)
 	buffer_pos = &buffer_pos[ (DMA_BOUNCE_BUFFER_SIZE/4) * (inst->current_read_chunk % 4)];
 	if(kfifo_avail(&inst->rx_fifo) >=DMA_BOUNCE_BUFFER_SIZE/4)
 	{
+		// payload only to userspace, framing bits off
+		smi_transform_rx(buffer_pos, DMA_BOUNCE_BUFFER_SIZE/4);
 		kfifo_in(&inst->rx_fifo, buffer_pos, DMA_BOUNCE_BUFFER_SIZE/4);
 	}
 	else
@@ -508,7 +531,8 @@ static void stream_smi_write_dma_callback(void *param)
 	if(kfifo_len (&inst->tx_fifo) >= DMA_BOUNCE_BUFFER_SIZE/4)
 	{
 		int num_copied = kfifo_out(&inst->tx_fifo, buffer_pos, DMA_BOUNCE_BUFFER_SIZE/4);
-		(void)num_copied;
+		// framing bits on before the fabric sees the samples
+		smi_transform_tx(buffer_pos, num_copied);
 	}
 	else
 	{

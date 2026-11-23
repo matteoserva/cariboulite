@@ -698,7 +698,8 @@ int caribou_smi_write(caribou_smi_st* dev, caribou_smi_channel_en channel,
 {
     size_t left_to_write = length_samples * CARIBOU_SMI_BYTES_PER_SAMPLE;   // in bytes
     size_t written_so_far = 0;                                      // in samples
-    uint32_t to_millisec = (2 * length_samples * 1000) / CARIBOU_SMI_SAMPLE_RATE;
+
+    uint32_t to_millisec = caribou_smi_calc_read_timeout(dev->sample_rate, left_to_write);
     if (to_millisec < 2) to_millisec = 2;
 
     smi_stream_state_en state = smi_stream_tx_channel;

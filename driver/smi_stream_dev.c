@@ -84,6 +84,7 @@ MODULE_PARM_DESC(addr_dir_offset, "GPIO_SA[4:0] offset of the channel direction 
 MODULE_PARM_DESC(addr_ch_offset, "GPIO_SA[4:0] offset of the channel select (default cariboulite 3), valid: [0..4] or (-1) if unused");
 
 #define SMI_SG_BUF_COUNT 2
+#define SMI_SG_CHUNK_SIZE (DMA_BOUNCE_BUFFER_SIZE / 4)
 
 struct smi_sg_buf {
 	struct bcm2835_smi_dev_instance *inst;
@@ -146,7 +147,7 @@ static void stream_smi_read_dma_callback(void *param);
 static void stream_smi_write_dma_callback(void *param);
 void smi_transfer_stop(struct bcm2835_smi_dev_instance *inst);
 void print_smil_registers(struct bcm2835_smi_dev_instance *inst);
-
+static int stream_smi_submit_sg_buf(struct bcm2835_smi_dev_instance *inst, unsigned int idx);
 
 //static struct bcm2835_smi_dev_instance *inst = NULL;
 
@@ -501,70 +502,64 @@ static void smi_transform_rx(uint8_t *buf, size_t len)
 
 static void stream_smi_read_dma_callback(void *param)
 {
-	/* Notify the bottom half that a chunk is ready for user copy */
-	struct bcm2835_smi_dev_instance *inst = (struct bcm2835_smi_dev_instance *)param;
+	struct smi_sg_buf *buf = param;
+	struct bcm2835_smi_dev_instance *inst = buf->inst;
 	struct bcm2835_smi_instance *smi_inst = inst->smi_inst;
-	uint8_t* buffer_pos;
+	uint8_t *buffer_pos = (uint8_t *)smi_inst->bounce.buffer[buf->index];
+	unsigned long flags;
 	
-	
-	buffer_pos = (uint8_t*) smi_inst->bounce.buffer[0];
-	buffer_pos = &buffer_pos[ (DMA_BOUNCE_BUFFER_SIZE/4) * (inst->current_read_chunk % 4)];
-	if(kfifo_avail(&inst->rx_fifo) >=DMA_BOUNCE_BUFFER_SIZE/4)
-	{
-		// payload only to userspace, framing bits off
-		//smi_transform_rx(buffer_pos, DMA_BOUNCE_BUFFER_SIZE/4);
-		kfifo_in(&inst->rx_fifo, buffer_pos, DMA_BOUNCE_BUFFER_SIZE/4);
-	}
+	if (kfifo_avail(&inst->rx_fifo) >= SMI_SG_CHUNK_SIZE)
+		kfifo_in(&inst->rx_fifo, buffer_pos, SMI_SG_CHUNK_SIZE);
 	else
-	{
-			inst->counter_missed++;
-	}
+		inst->counter_missed++;
 	
 	if(!(inst->current_read_chunk % 100 ))
 		{
 			dev_info(inst->dev,"init programmed read. missed: %u",inst->counter_missed);
 		}
+	inst->current_read_chunk = inst->current_read_chunk + 1;
 	
 	inst->readable = true;
 	wake_up_interruptible(&inst->poll_event);
-	inst->current_read_chunk++;
+	
+	spin_lock_irqsave(&inst->dma_lock, flags);
+	if (inst->dma_active) {
+		if (stream_smi_submit_sg_buf(inst, buf->index) == 0)
+			dma_async_issue_pending(smi_inst->dma_chan);
+	}
+	spin_unlock_irqrestore(&inst->dma_lock, flags);
 }
 
 static void stream_smi_write_dma_callback(void *param)
 {
-	/* Notify the bottom half that a chunk is ready for user copy */
-	struct bcm2835_smi_dev_instance *inst = (struct bcm2835_smi_dev_instance *)param;
+	struct smi_sg_buf *buf = param;
+	struct bcm2835_smi_dev_instance *inst = buf->inst;
 	struct bcm2835_smi_instance *smi_inst = inst->smi_inst;
-	uint8_t* buffer_pos;
-	
-	/* Refill the period that just completed. The cyclic DMA has already moved
-	 * on to the next period, so advancing the index first overwrote the period
-	 * in flight and its first bytes went out stale (data 4 periods old). */
-	buffer_pos = (uint8_t*) smi_inst->bounce.buffer[0];
-	buffer_pos = &buffer_pos[ (DMA_BOUNCE_BUFFER_SIZE/4) * (inst->current_read_chunk % 4)];
-	inst->current_read_chunk++;
-	
-	if(kfifo_len (&inst->tx_fifo) >= DMA_BOUNCE_BUFFER_SIZE/4)
-	{
-		int num_copied = kfifo_out(&inst->tx_fifo, buffer_pos, DMA_BOUNCE_BUFFER_SIZE/4);
-		// framing bits on before the fabric sees the samples
-		smi_transform_tx(buffer_pos, num_copied);
-	}
-	else
-	{
-			inst->counter_missed++;
-			// no fresh data available: send silence instead of re-sending
-			// whatever the bounce buffer still holds from a previous run
-			memset(buffer_pos, 0, DMA_BOUNCE_BUFFER_SIZE/4);
+	uint8_t *buffer_pos = (uint8_t *)smi_inst->bounce.buffer[buf->index];
+	unsigned long flags;
+	dev_info_ratelimited(inst->dev, "tx cb buf=%u fifo_len=%u\n",
+                     buf->index, kfifo_len(&inst->tx_fifo));
+	if (kfifo_len(&inst->tx_fifo) >= SMI_SG_CHUNK_SIZE) {
+		int num_copied = kfifo_out(&inst->tx_fifo, buffer_pos,
+					   SMI_SG_CHUNK_SIZE);
+		//smi_transform_tx(buffer_pos, num_copied);
+	} else {
+		inst->counter_missed++;
+		memset(buffer_pos, 0, SMI_SG_CHUNK_SIZE);
 	}
 	
-	if(!(inst->current_read_chunk % 111 ))
-		{
-			dev_info(inst->dev,"init programmed write. missed: %u, val %08X",inst->counter_missed,*(uint32_t*) &buffer_pos[0]);
-		}
-	
+	dma_wmb();
+
 	inst->writeable = true;
 	wake_up_interruptible(&inst->poll_event);
+
+	/* Re-queue this buffer at the tail of the DMA channel */
+	spin_lock_irqsave(&inst->dma_lock, flags);
+	if (inst->dma_active) {
+		if (stream_smi_submit_sg_buf(inst, buf->index) == 0)
+			dma_async_issue_pending(smi_inst->dma_chan);
+	}
+	spin_unlock_irqrestore(&inst->dma_lock, flags);
 	
 }
 
@@ -597,7 +592,73 @@ static struct dma_async_tx_descriptor *stream_smi_dma_init_cyclic(struct bcm2835
 	return desc;
 }
 
+static int stream_smi_submit_sg_buf(struct bcm2835_smi_dev_instance *inst,
+				    unsigned int idx)
+{
+	struct bcm2835_smi_instance *smi_inst = inst->smi_inst;
+	struct smi_sg_buf *buf = &inst->sg_bufs[idx];
+	struct dma_async_tx_descriptor *desc;
+	dma_cookie_t cookie;
 
+	sg_init_table(&buf->sgl, 1);
+	sg_dma_address(&buf->sgl) = smi_inst->bounce.phys[idx];
+	sg_dma_len(&buf->sgl) = SMI_SG_CHUNK_SIZE;
+
+	desc = dmaengine_prep_slave_sg(smi_inst->dma_chan,
+				       &buf->sgl, 1,
+				       inst->dma_dir,
+				       DMA_PREP_INTERRUPT | DMA_CTRL_ACK);
+	if (!desc) {
+		dev_err(inst->dev, "dmaengine_prep_slave_sg failed for buf %u\n", idx);
+		return -ENOMEM;
+	}
+
+	desc->callback = inst->dma_callback;
+	desc->callback_param = buf;
+
+	cookie = dmaengine_submit(desc);
+	if (dma_submit_error(cookie)) {
+		dev_err(inst->dev, "dmaengine_submit failed for buf %u\n", idx);
+		return -EIO;
+	}
+
+	return 0;
+}
+
+static int stream_smi_dma_init_sg(struct bcm2835_smi_dev_instance *inst,
+				  enum dma_transfer_direction dir,
+				  dma_async_tx_callback callback)
+{
+	struct bcm2835_smi_instance *smi_inst = inst->smi_inst;
+	unsigned long flags;
+	unsigned int i;
+	int ret = 0;
+
+	BUILD_BUG_ON(SMI_SG_BUF_COUNT > DMA_BOUNCE_BUFFER_COUNT);
+
+	spin_lock_irqsave(&inst->dma_lock, flags);
+	inst->dma_dir = dir;
+	inst->dma_callback = callback;
+	inst->dma_active = true;
+
+	for (i = 0; i < SMI_SG_BUF_COUNT; i++) {
+		inst->sg_bufs[i].inst = inst;
+		inst->sg_bufs[i].index = i;
+
+		ret = stream_smi_submit_sg_buf(inst, i);
+		if (ret) {
+			inst->dma_active = false;
+			spin_unlock_irqrestore(&inst->dma_lock, flags);
+			dmaengine_terminate_sync(smi_inst->dma_chan);
+			return ret;
+		}
+	}
+
+	dma_async_issue_pending(smi_inst->dma_chan);
+	spin_unlock_irqrestore(&inst->dma_lock, flags);
+
+	return 0;
+}
 
 
 /****************************************************************************
@@ -630,7 +691,7 @@ int smi_transfer_start(struct bcm2835_smi_dev_instance *inst, enum dma_transfer_
 	smi_clear_bounce_buffer(inst);
 	
 	spin_lock(&inst->smi_inst->transaction_lock);
-	ret = smi_init_programmed_transfer(inst, dir, DMA_BOUNCE_BUFFER_SIZE/4);
+	ret = smi_init_programmed_transfer(inst, dir, DMA_BOUNCE_BUFFER_SIZE);
 	if (ret != 0)
 	{
 		spin_unlock(&inst->smi_inst->transaction_lock);
@@ -647,22 +708,10 @@ int smi_transfer_start(struct bcm2835_smi_dev_instance *inst, enum dma_transfer_
 	inst->counter_missed = 0;
 	if(!errors)
 	{
-		struct dma_async_tx_descriptor *desc = NULL;
-		struct bcm2835_smi_instance *smi_inst = inst->smi_inst;
-		spin_lock(&smi_inst->transaction_lock);
-		desc = stream_smi_dma_init_cyclic(smi_inst, dir, callback,inst);
-
-		if(desc)
-		{
-			dma_async_issue_pending(smi_inst->dma_chan);
-		}
-		else
-		{
+		if (stream_smi_dma_init_sg(inst, dir, callback))
 			errors = 1;
-		}
-		spin_unlock(&smi_inst->transaction_lock);
 	}
-	smi_refresh_dma_command(inst, DMA_BOUNCE_BUFFER_SIZE/4);
+	smi_refresh_dma_command(inst, DMA_BOUNCE_BUFFER_SIZE);
 	BUSY_WAIT_WHILE_TIMEOUT(!smi_is_active(inst->smi_inst), 1000000U, success);
 	if (!success)
 		dev_warn(inst->dev, "transfer started but the smi is not active (smics %08x)\n",
@@ -679,17 +728,22 @@ int smi_transfer_start(struct bcm2835_smi_dev_instance *inst, enum dma_transfer_
 void smi_transfer_stop(struct bcm2835_smi_dev_instance *inst)
 {
 	int errors = 0;
+	unsigned long flags;
 	dev_info(inst->dev, "transfer stop, terminating dma %u %u", (inst->address_changed) ,errors);
 	print_smil_registers_ext(inst,"transfer stop 0");
 
+    dev_info(inst->dev, "transfer stop: missed=%u fifo_len=%u\n",
+         inst->counter_missed, kfifo_len(&inst->tx_fifo));
 	/* first cut off every re-arm source, so the DONE interrupt cannot start a
 	 * transfer that is on its way out */
 	WRITE_ONCE(inst->rearm_allowed, false);
 	smi_done_irq_disable(inst);
 
-	//spin_lock(&inst->smi_inst->transaction_lock);
-    dmaengine_terminate_sync(inst->smi_inst->dma_chan);
-    //spin_unlock(&inst->smi_inst->transaction_lock);
+	spin_lock_irqsave(&inst->dma_lock, flags);
+	inst->dma_active = false;
+	spin_unlock_irqrestore(&inst->dma_lock, flags);
+
+	dmaengine_terminate_sync(inst->smi_inst->dma_chan);
 	
 	dev_info(inst->dev, "transfer stop, terminating smi transaction");
 	smi_disable_sync(inst);

@@ -582,6 +582,8 @@ int cariboulite_radio_set_tx_samp_cutoff(cariboulite_radio_state_st* radio,
     }
     
     caribou_fpga_set_sys_ctrl_tx_sample_gap (&radio->sys->fpga, sample_gap);
+
+    caribou_smi_set_sample_rate(&radio->sys->smi, (uint32_t) sample_rate_to_flt(tx_sample_rate));
     return 0;
 }
 

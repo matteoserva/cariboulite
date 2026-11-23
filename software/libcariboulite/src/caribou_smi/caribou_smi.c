@@ -253,10 +253,10 @@ static int caribou_smi_find_buffer_offset(caribou_smi_st* dev, uint8_t *buffer, 
             uint32_t s4 = *((uint32_t*)(&buffer[offs+12]));
 			
             //printf("%d => %08X\n", offs, s);
-            if ((s1 & 0xC001C000) == 0x80004000 &&
-                (s2 & 0xC001C000) == 0x80004000 &&
-                (s3 & 0xC001C000) == 0x80004000 &&
-                (s4 & 0xC001C000) == 0x80004000)
+            if ((s1 & 0x00070007) == 0x00000001 &&
+                (s2 & 0x00070007) == 0x00000001 &&
+                (s3 & 0x00070007) == 0x00000001 &&
+                (s4 & 0x00070007) == 0x00000001)
             {
                 found = true;
                 break;
@@ -335,9 +335,12 @@ static int caribou_smi_rx_data_analyze(caribou_smi_st* dev,
         // Print buffer
         //smi_utils_dump_bin(buffer, 16);
 
-        // Data Structure:
-        //  [31:30] [   29:17   ]   [ 16  ]     [ 15:14 ]   [   13:1    ]   [   0   ]
-        //  [ '10'] [ I sample  ]   [ '0' ]     [  '01' ]   [  Q sample ]   [  'S'  ]
+        // Data Structure (framing: (s & 0x00070007) == 0x00000001):
+        //  [ 31:19 ]  [ 18:16 ]   [ 15:3 ]    [ 2:0   ]
+        //  [Q sampl]  [fram='0']   [I sampl]   [fram='001']
+        //
+        // The payload is a full int16_t, left aligned in its half; the 3 LSB of
+        // each half are framing and are masked away here (see DATA_FORMAT.md).
 
         if (channel != caribou_smi_channel_2400)
         {   /* S1G */
@@ -348,13 +351,8 @@ static int caribou_smi_rx_data_analyze(caribou_smi_st* dev,
                 if (meta_offset) meta_offset[i].sync = s & 0x00000001;
                 if (cmplx_vec)
                 {
-                    s >>= 1;
-	                cmplx_vec[i].q = s & 0x00001FFF; s >>= 13;
-	                s >>= 3;
-	                cmplx_vec[i].i = s & 0x00001FFF; s >>= 13;
-					
-					if (cmplx_vec[i].i >= (int16_t)0x1000) cmplx_vec[i].i -= (int16_t)0x2000;
-                	if (cmplx_vec[i].q >= (int16_t)0x1000) cmplx_vec[i].q -= (int16_t)0x2000;
+                    cmplx_vec[i].q = (int16_t)(s & 0xFFF8);
+                    cmplx_vec[i].i = (int16_t)((s >> 16) & 0xFFF8);
                 }
             }
         }
@@ -366,14 +364,9 @@ static int caribou_smi_rx_data_analyze(caribou_smi_st* dev,
 
                 if (meta_offset) meta_offset[i].sync = s & 0x00000001;
                 if (cmplx_vec)
-                {   
-				 	s >>= 1;
-	                cmplx_vec[i].i = s & 0x00001FFF; s >>= 13;
-	                s >>= 3;
-	                cmplx_vec[i].q = s & 0x00001FFF; s >>= 13;
-					
-					if (cmplx_vec[i].i >= (int16_t)0x1000) cmplx_vec[i].i -= (int16_t)0x2000;
-                	if (cmplx_vec[i].q >= (int16_t)0x1000) cmplx_vec[i].q -= (int16_t)0x2000;
+                {
+                    cmplx_vec[i].i = (int16_t)(s & 0xFFF8);
+                    cmplx_vec[i].q = (int16_t)((s >> 16) & 0xFFF8);
                 }
             }
         }
@@ -708,7 +701,9 @@ static void caribou_smi_generate_data(caribou_smi_st* dev, uint8_t* data, size_t
 		
         samples[i] = __builtin_bswap32(s);
         */
-        samples[i] = (orig[i] & 0xfffefffe)  | 0x00000001;
+        // full int16_t range expected: clear the framing bits of each half and
+        // set the sync marker so the fabric accepts the group (DATA_FORMAT.md)
+        samples[i] = (orig[i] & 0xfff8fff8)  | 0x00000001;
         
     }
 }

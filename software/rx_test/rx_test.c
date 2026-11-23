@@ -495,9 +495,6 @@ static void stats_report(const stats_st *win, double elapsed_s)
     if (win->samples && win->zeros == win->samples)
         ZF_LOGW("Every sample is zero - the RX path is delivering nothing "
                 "(check the input, the channel and the sample rate)");
-    if (win->samples && win->clipped * 20 >= win->samples)
-        ZF_LOGW("The signal is clipping (%zu of %zu samples at the rail) - lower the gain",
-                win->clipped, win->samples);
 }
 
 //=================================================

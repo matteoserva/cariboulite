@@ -83,6 +83,14 @@ MODULE_PARM_DESC(fifo_mtu_multiplier, "the number of MTUs (N*MTU_SIZE) to alloca
 MODULE_PARM_DESC(addr_dir_offset, "GPIO_SA[4:0] offset of the channel direction (default cariboulite 2), valid: [0..4] or (-1) if unused");
 MODULE_PARM_DESC(addr_ch_offset, "GPIO_SA[4:0] offset of the channel select (default cariboulite 3), valid: [0..4] or (-1) if unused");
 
+#define SMI_SG_BUF_COUNT 2
+
+struct smi_sg_buf {
+	struct bcm2835_smi_dev_instance *inst;
+	unsigned int index; /* 0 or 1 */
+	struct scatterlist sgl;
+};
+
 struct bcm2835_smi_dev_instance 
 {
 	struct device *dev;
@@ -100,6 +108,14 @@ struct bcm2835_smi_dev_instance
     int invalidate_rx_buffers;
     int invalidate_tx_buffers;
 	
+	// DMA sg
+	struct smi_sg_buf sg_bufs[SMI_SG_BUF_COUNT];
+	enum dma_transfer_direction dma_dir;
+	dma_async_tx_callback dma_callback;
+	bool dma_active;
+	spinlock_t dma_lock;
+	
+	//other
 	int smi_irq;
 	bool rearm_allowed;
 	spinlock_t rearm_lock;
@@ -581,6 +597,9 @@ static struct dma_async_tx_descriptor *stream_smi_dma_init_cyclic(struct bcm2835
 	return desc;
 }
 
+
+
+
 /****************************************************************************
 *
 *   programmed transfer start / stop
@@ -668,9 +687,9 @@ void smi_transfer_stop(struct bcm2835_smi_dev_instance *inst)
 	WRITE_ONCE(inst->rearm_allowed, false);
 	smi_done_irq_disable(inst);
 
-	spin_lock(&inst->smi_inst->transaction_lock);
+	//spin_lock(&inst->smi_inst->transaction_lock);
     dmaengine_terminate_sync(inst->smi_inst->dma_chan);
-    spin_unlock(&inst->smi_inst->transaction_lock);
+    //spin_unlock(&inst->smi_inst->transaction_lock);
 	
 	dev_info(inst->dev, "transfer stop, terminating smi transaction");
 	smi_disable_sync(inst);
@@ -1196,6 +1215,9 @@ static int smi_stream_dev_probe(struct platform_device *pdev)
 
 	spin_lock_init(&inst->rearm_lock);
 	inst->rearm_allowed = false;
+
+    spin_lock_init(&inst->dma_lock);
+	inst->dma_active=false;
 
 	inst->smi_irq = irq_of_parse_and_map(smi_node, 0);
 	if (inst->smi_irq <= 0)

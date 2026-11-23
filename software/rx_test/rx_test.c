@@ -52,7 +52,6 @@
  * the full-scale reference of a sample value is 4096 counts (the same
  * divisor the C++ API uses when converting to float). */
 #define RX_FULL_SCALE       (4096.0)
-#define RX_CLIP_LEVEL       (4095)
 
 /* what to do with the received samples */
 typedef enum
@@ -69,7 +68,6 @@ CARIBOULITE_CONFIG_STATIC_DEFAULT(cariboulite_sys);
 typedef struct
 {
     size_t samples;
-    size_t clipped;           // samples that hit the ADC rail
     size_t zeros;             // I == Q == 0
     double sum_i, sum_q;      // for the DC offset
     double sum_sq;            // for the RMS
@@ -428,7 +426,6 @@ static void stats_update(stats_st *st, const cariboulite_sample_complex_int16 *b
 
         if (ai > st->peak) st->peak = ai;
         if (aq > st->peak) st->peak = aq;
-        if (ai >= RX_CLIP_LEVEL || aq >= RX_CLIP_LEVEL) st->clipped++;
         if (s == 0 && q == 0) st->zeros++;
     }
 }
@@ -438,7 +435,6 @@ static void stats_update(stats_st *st, const cariboulite_sample_complex_int16 *b
 static void stats_merge(stats_st *dst, const stats_st *src)
 {
     dst->samples += src->samples;
-    dst->clipped += src->clipped;
     dst->zeros += src->zeros;
     dst->sum_i += src->sum_i;
     dst->sum_q += src->sum_q;
@@ -481,13 +477,12 @@ static void stats_report(const stats_st *win, double elapsed_s)
     cariboulite_radio_get_rx_gain_control(state.radio, &agc_on, &gain_db);
 
     fprintf(stderr,
-        "[RX] %5.2f MSPS | rms %6.1f dBFS | peak %4ld | dc %+7.1f/%+7.1f | clip %zu | "
+        "[RX] %5.2f MSPS | rms %6.1f dBFS | peak %4ld | dc %+7.1f/%+7.1f | "
         "rssi %6.1f dBm | gain %3d dB %-8s | short blocks %zu, timeouts %zu\n",
         elapsed_s > 0 ? (double) win->samples / elapsed_s / 1e6 : 0.0,
         stats_dbfs(win),
         win->peak,
         mean_i, mean_q,
-        win->clipped,
         rssi,
         gain_db, agc_on ? "(agc)" : "(manual)",
         state.short_blocks, state.timeouts);

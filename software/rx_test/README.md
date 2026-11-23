@@ -52,7 +52,7 @@ microseconds, so one or two timeouts at the very start of a run are normal.
 Statistics (stderr, once per second unless `-q`):
 
 ```
-[RX]  3.99 MSPS | rms  -21.4 dBFS | peak 2810 | dc    +3.1/   -1.8 | clip 0 | rssi  -87.0 dBm | gain  21 dB (agc)    | short blocks 12, timeouts 0
+[RX]  3.99 MSPS | rms  -21.4 dBFS | peak 2810 | dc    +3.1/   -1.8 | rssi  -87.0 dBm | gain  21 dB (agc)    | short blocks 12, timeouts 0
 ```
 
 - `MSPS` - the rate actually delivered by the SMI link, not the commanded one.
@@ -60,7 +60,6 @@ Statistics (stderr, once per second unless `-q`):
   13-bit signed I/Q inside an int16 container, the same reference the C++
   API uses when converting to float).
 - `dc` - mean I / mean Q, in sample counts.
-- `clip` - samples that hit the ADC rail (|I| or |Q| >= 4095).
 - `rssi` / `gain` - the modem's own RSSI and current (AGC) gain, read over
   SPI while the stream runs, so the RF and digital sides can be compared.
 - `short blocks` / `timeouts` - reads that returned less than requested,
@@ -68,8 +67,7 @@ Statistics (stderr, once per second unless `-q`):
   The ADC stream is continuous, so 50 consecutive timeouts end the run with a
   "Stream stalled" error instead of spinning forever.
 
-Warnings are raised when every sample is zero (RX path delivering nothing)
-or when a large fraction of the samples is clipping.
+Warnings are raised when every sample is zero (RX path delivering nothing).
 
 Unit bug inherited from libcariboulite (shared with `tx_test`): the
 `sample_rate_middles[]` and `rx_bandwidth_middles[]` snapping tables are in kHz

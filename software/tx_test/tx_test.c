@@ -454,19 +454,42 @@ int main(int argc, char *argv[])
                 break;
             }
             nsamples = rret / sizeof(cariboulite_sample_complex_int16);
+            if (nsamples == 0)   /* partial sample left at EOF */
+            {
+                ZF_LOGI("Sample input (%s) exhausted - stopping TX",
+                        state.file == stdin ? "stdin" : state.filename);
+                break;
+            }
         }
         else if (state.test_pattern == 2)
         {
             fm_fill(state.buffer, nsamples);
         }
 
-        ret = cariboulite_radio_write_samples(state.radio, state.buffer, nsamples);
-
-        if (ret < 0)
+        /* the write may be partial or time out (ret == 0) when the driver
+         * fifo drains slower than the batch was sized for; keep pushing
+         * the unsent tail until the whole block is in or we are asked to
+         * stop - never let a timeout drop file data */
+        size_t sent = 0;
+        int write_failed = 0;
+        while (sent < nsamples && state.program_running)
         {
-            ZF_LOGE("Samples write operation failed. Quiting...");
-            break;
+            ret = cariboulite_radio_write_samples(state.radio,
+                                                  state.buffer + sent,
+                                                  nsamples - sent);
+            if (ret < 0)
+            {
+                ZF_LOGE("Samples write operation failed. Quiting...");
+                write_failed = 1;
+                break;
+            }
+            sent += ret;
         }
+        if (write_failed)
+            break;
+        if (!state.program_running)
+            break;
+        ret = (int) sent;
 
         if (!(it % 67))
             cariboulite_radio_debug(state.radio);

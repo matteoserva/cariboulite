@@ -496,7 +496,7 @@ static void stream_smi_read_dma_callback(void *param)
 	if(kfifo_avail(&inst->rx_fifo) >=DMA_BOUNCE_BUFFER_SIZE/4)
 	{
 		// payload only to userspace, framing bits off
-		smi_transform_rx(buffer_pos, DMA_BOUNCE_BUFFER_SIZE/4);
+		//smi_transform_rx(buffer_pos, DMA_BOUNCE_BUFFER_SIZE/4);
 		kfifo_in(&inst->rx_fifo, buffer_pos, DMA_BOUNCE_BUFFER_SIZE/4);
 	}
 	else

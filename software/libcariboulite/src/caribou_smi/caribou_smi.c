@@ -293,7 +293,6 @@ static int caribou_smi_find_buffer_offset(caribou_smi_st* dev, uint8_t *buffer, 
 
 //=========================================================================
 static int caribou_smi_rx_data_analyze(caribou_smi_st* dev,
-                                caribou_smi_channel_en channel,
                                 uint8_t* data, size_t data_length,
                                 caribou_smi_sample_complex_int16* samples_out,
                                 caribou_smi_sample_meta* meta_offset)
@@ -340,34 +339,19 @@ static int caribou_smi_rx_data_analyze(caribou_smi_st* dev,
         //  [Q sampl]  [fram='0']   [I sampl]   [fram='001']
         //
         // The payload is a full int16_t, left aligned in its half; the 3 LSB of
-        // each half are framing and are masked away here (see DATA_FORMAT.md).
+        // each half are framing and are masked away here. The I / Q placement is
+        // the same on both channels and is guaranteed by the fabric, see
+        // firmware/doc/DATA_FORMAT.md.
 
-        if (channel != caribou_smi_channel_2400)
-        {   /* S1G */
-            for (i = 0; i < actual_length / CARIBOU_SMI_BYTES_PER_SAMPLE; i++)
+        for (i = 0; i < actual_length / CARIBOU_SMI_BYTES_PER_SAMPLE; i++)
+        {
+            uint32_t s = /*__builtin_bswap32*/(actual_samples[i]);
+
+            if (meta_offset) meta_offset[i].sync = s & 0x00000001;
+            if (cmplx_vec)
             {
-                uint32_t s = /*__builtin_bswap32*/(actual_samples[i]);
-
-                if (meta_offset) meta_offset[i].sync = s & 0x00000001;
-                if (cmplx_vec)
-                {
-                    cmplx_vec[i].q = (int16_t)(s & 0xFFF8);
-                    cmplx_vec[i].i = (int16_t)((s >> 16) & 0xFFF8);
-                }
-            }
-        }
-        else
-        {   /* HiF */
-            for (i = 0; i < actual_length / CARIBOU_SMI_BYTES_PER_SAMPLE; i++)
-            {
-                uint32_t s = /*__builtin_bswap32*/(actual_samples[i]);
-
-                if (meta_offset) meta_offset[i].sync = s & 0x00000001;
-                if (cmplx_vec)
-                {
-                    cmplx_vec[i].i = (int16_t)(s & 0xFFF8);
-                    cmplx_vec[i].q = (int16_t)((s >> 16) & 0xFFF8);
-                }
+                cmplx_vec[i].i = (int16_t)(s & 0xFFF8);
+                cmplx_vec[i].q = (int16_t)((s >> 16) & 0xFFF8);
             }
         }
 
@@ -654,7 +638,7 @@ int caribou_smi_read(caribou_smi_st* dev, caribou_smi_channel_en channel,
         }
         else
         {
-            int data_affset = caribou_smi_rx_data_analyze(dev, channel, dev->read_temp_buffer, ret, sample_offset, meta_offset);
+            int data_affset = caribou_smi_rx_data_analyze(dev, dev->read_temp_buffer, ret, sample_offset, meta_offset);
             if (data_affset < 0)
             {
                 return -3;

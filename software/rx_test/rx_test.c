@@ -48,10 +48,9 @@
 //=======================================================================
 // INTERNAL VARIABLES AND DEFINITIONS
 
-/* The SMI stream carries 13-bit signed I/Q inside an int16 container, so
- * the full-scale reference of a sample value is 4096 counts (the same
- * divisor the C++ API uses when converting to float). */
-#define RX_FULL_SCALE       (4096.0)
+/* The firmware delivers full range int16_t samples, so the full-scale
+ * reference of a sample value is 32768 counts. */
+#define RX_FULL_SCALE       (32768.0)
 
 /* what to do with the received samples */
 typedef enum
@@ -477,7 +476,7 @@ static void stats_report(const stats_st *win, double elapsed_s)
     cariboulite_radio_get_rx_gain_control(state.radio, &agc_on, &gain_db);
 
     fprintf(stderr,
-        "[RX] %5.2f MSPS | rms %6.1f dBFS | peak %4ld | dc %+7.1f/%+7.1f | "
+        "[RX] %5.2f MSPS | rms %6.1f dBFS | peak %5ld | dc %+7.1f/%+7.1f | "
         "rssi %6.1f dBm | gain %3d dB %-8s | short blocks %zu, timeouts %zu\n",
         elapsed_s > 0 ? (double) win->samples / elapsed_s / 1e6 : 0.0,
         stats_dbfs(win),

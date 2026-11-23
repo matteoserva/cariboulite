@@ -52,13 +52,12 @@ microseconds, so one or two timeouts at the very start of a run are normal.
 Statistics (stderr, once per second unless `-q`):
 
 ```
-[RX]  3.99 MSPS | rms  -21.4 dBFS | peak 2810 | dc    +3.1/   -1.8 | rssi  -87.0 dBm | gain  21 dB (agc)    | short blocks 12, timeouts 0
+[RX]  3.99 MSPS | rms  -21.4 dBFS | peak 22480 | dc    +3.1/   -1.8 | rssi  -87.0 dBm | gain  21 dB (agc)    | short blocks 12, timeouts 0
 ```
 
 - `MSPS` - the rate actually delivered by the SMI link, not the commanded one.
-- `rms` / `peak` - dBFS against a 4096-count full scale (the SMI carries
-  13-bit signed I/Q inside an int16 container, the same reference the C++
-  API uses when converting to float).
+- `rms` / `peak` - dBFS against a 32768-count full scale (the firmware
+  delivers full range int16_t samples).
 - `dc` - mean I / mean Q, in sample counts.
 - `rssi` / `gain` - the modem's own RSSI and current (AGC) gain, read over
   SPI while the stream runs, so the RF and digital sides can be compared.

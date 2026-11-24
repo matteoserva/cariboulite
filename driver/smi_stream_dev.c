@@ -873,7 +873,7 @@ static long smi_stream_ioctl(struct file *file, unsigned int cmd, unsigned long 
 	//-------------------------------
 	case SMI_STREAM_IOC_GET_NATIVE_BUF_SIZE:
 	{
-		size_t size = (size_t)(DMA_BOUNCE_BUFFER_SIZE);
+		size_t size = (size_t)(SMI_SG_CHUNK_SIZE);
 		dev_info(inst->dev, "Reading native buffer size information");
 		if (copy_to_user((void *)arg, &size, sizeof(size_t)))
 		{

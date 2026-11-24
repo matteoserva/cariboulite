@@ -565,35 +565,6 @@ static void stream_smi_write_dma_callback(void *param)
 	
 }
 
-
-static struct dma_async_tx_descriptor *stream_smi_dma_init_cyclic(struct bcm2835_smi_instance *inst,
-																enum dma_transfer_direction dir,
-																dma_async_tx_callback callback, void*param)
-{
-	struct dma_async_tx_descriptor *desc = NULL;
-
-	//printk(KERN_ERR DRIVER_NAME": SUBMIT_PREP %lu\n", (long unsigned int)(inst->dma_chan));
-	desc = dmaengine_prep_dma_cyclic(inst->dma_chan,
-				       inst->bounce.phys[0],
-				       DMA_BOUNCE_BUFFER_SIZE,
-				       DMA_BOUNCE_BUFFER_SIZE/4,
-				       dir,DMA_PREP_INTERRUPT | DMA_CTRL_ACK | DMA_PREP_FENCE);
-	if (!desc) 
-	{
-		dev_err(inst->dev, "read_sgl: dma slave preparation failed!");
-		return NULL;
-	}
-
-	desc->callback = callback;
-	desc->callback_param = param;
-
-	if (dmaengine_submit(desc) < 0)
-	{
-		return NULL;
-	}
-	return desc;
-}
-
 static int stream_smi_submit_sg_buf(struct bcm2835_smi_dev_instance *inst,
 				    unsigned int idx)
 {

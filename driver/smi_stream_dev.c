@@ -1051,7 +1051,7 @@ static ssize_t smi_stream_read_file_fifo(struct file *file, char __user *buf, si
 	if (!count)
 		return 0;
 
-	if (!READ_ONCE(inst->dma_active))
+	if (!READ_ONCE(inst->dma_active) || READ_ONCE(inst->dma_dir) != DMA_DEV_TO_MEM)
 		return -EIO;
 
 	if (mutex_lock_interruptible(&inst->read_lock))
@@ -1125,7 +1125,7 @@ static ssize_t smi_stream_write_file(struct file *filp, const char __user *user_
 		return 0;
 
 		
-	if (!READ_ONCE(inst->dma_active))
+	if (!READ_ONCE(inst->dma_active)|| READ_ONCE(inst->dma_dir) != DMA_MEM_TO_DEV)
 		return -EIO;
 
 	if (mutex_lock_interruptible(&inst->write_lock))

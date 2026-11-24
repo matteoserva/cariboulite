@@ -77,6 +77,15 @@ typedef struct
     
     bool invert_iq;
 
+	// RX framing accounting, filled by caribou_smi_rx_data_analyze(). The fabric
+	// read sequencer has nothing on the SMI bus to lock onto, so a buffer whose
+	// first sample does not start at offset 0 means the session started off the
+	// sample boundary: the stream is still usable after a byte shift, but whole
+	// samples were fetched and thrown away to get there.
+	uint32_t align_resyncs;			// buffers that needed a byte shift to lock
+	uint32_t align_dropped_samples;		// samples sacrificed by those shifts
+	uint32_t align_failures;			// buffers where no framing was found at all
+
 	// debugging
 	caribou_smi_debug_mode_en debug_mode;
 	caribou_smi_debug_data_st debug_data;

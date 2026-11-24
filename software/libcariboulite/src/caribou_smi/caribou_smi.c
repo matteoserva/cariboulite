@@ -308,10 +308,26 @@ static int caribou_smi_rx_data_analyze(caribou_smi_st* dev,
     offs = caribou_smi_find_buffer_offset(dev, data, data_length);
     if (offs > 0)
     {
-        //printf("OFFSET = %d\n", offs);
+        dev->align_resyncs++;
+        dev->align_dropped_samples += offs / CARIBOU_SMI_BYTES_PER_SAMPLE + 1;
+        // the first few are the interesting ones, after that only every 100th so
+        // that a permanently misaligned stream does not drown the log
+        if (dev->align_resyncs <= 3 || !(dev->align_resyncs % 100))
+        {
+            ZF_LOGW("SMI stream misaligned by %d bytes (sample phase %d of %d), "
+                    "resync #%u, %u samples dropped so far",
+                    offs,
+                    offs % CARIBOU_SMI_BYTES_PER_SAMPLE,
+                    CARIBOU_SMI_BYTES_PER_SAMPLE,
+                    dev->align_resyncs,
+                    dev->align_dropped_samples);
+        }
     }
     if (offs < 0)
     {
+        dev->align_failures++;
+        ZF_LOGW("SMI framing not found in a %zu byte buffer (failure #%u), buffer dropped",
+                data_length, dev->align_failures);
         return -1;
     }
 

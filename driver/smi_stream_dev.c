@@ -1022,87 +1022,167 @@ static int smi_stream_release(struct inode *inode, struct file *file)
 }
 
 /***************************************************************************/
+static bool smi_stream_rx_data_ready(struct bcm2835_smi_dev_instance *inst)
+{
+	return (READ_ONCE(inst->sg_index_body) - READ_ONCE(inst->sg_index_tail)) > 0;
+}
+
+static bool smi_stream_tx_room(struct bcm2835_smi_dev_instance *inst)
+{
+	return (READ_ONCE(inst->sg_index_head) - READ_ONCE(inst->sg_index_tail)) <  (uint32_t)SMI_SG_DATA_COUNT;
+}
+
+
 static ssize_t smi_stream_read_file_fifo(struct file *file, char __user *buf, size_t count, loff_t *ppos)
 {
-	int ret = 0;
-	unsigned int copied = 0;
-	
 	struct bcm2835_smi_dev_instance *inst = file->private_data;
-	
-	 if (buf == NULL)
-	{
-        //dev_info(inst->dev, "Flushing internal rx_kfifo");
-        if (mutex_lock_interruptible(&inst->read_lock))
-        {
-            return -EINTR;
-        }
-        kfifo_reset_out(&inst->rx_fifo);
-        mutex_unlock(&inst->read_lock);
-        inst->invalidate_rx_buffers = 1;
+	struct bcm2835_smi_instance *smi_inst = inst->smi_inst;
+	struct smi_sg_buf *slot;
+	uint8_t *buffer_pos;
+	uint32_t tail_seen;
+	unsigned int off, take, filled;
+	int rc;
 
-        // flush the tx side as well (skipped while tx dma is running: the
-        // write callback would race on the fifo out index)
-        if (smi_stream_tx_can_flush(inst))
-        {
-            kfifo_reset_out(&inst->tx_fifo);
-            inst->invalidate_tx_buffers = 1;
-        }
-		return 0;
-    }
-	
-	if (kfifo_is_empty(&inst->rx_fifo))
+	if (buf == NULL)
 	{
-			int ret = wait_event_interruptible(inst->poll_event,  !kfifo_is_empty(&inst->rx_fifo) );
-			if (ret)
-				return ret;
+		return 0;
 	}
-	
-    
-    {
-        if (mutex_lock_interruptible(&inst->read_lock))
-        {
-            return -EINTR;
-        }
-        ret = kfifo_to_user(&inst->rx_fifo, buf, count, &copied);
-        mutex_unlock(&inst->read_lock);
-    }
-	return ret < 0 ? ret : (ssize_t)copied;
+
+	if (!count)
+		return 0;
+
+	if (!READ_ONCE(inst->dma_active))
+		return -EIO;
+
+	if (mutex_lock_interruptible(&inst->read_lock))
+		return -EINTR;
+
+	uint32_t available_slots = (READ_ONCE(inst->sg_index_body) - READ_ONCE(inst->sg_index_tail));
+	if (!available_slots) {
+		if (file->f_flags & O_NONBLOCK) {
+			mutex_unlock(&inst->read_lock);
+			return -EAGAIN;
+		}
+		/* the completion callback wakes this queue on every period it
+		 * captures into a real buffer, so the wake up is bound to come;
+		 * a transfer stop clears dma_active and breaks the wait too */
+		rc = wait_event_interruptible(inst->poll_event,	smi_stream_rx_data_ready(inst) || !READ_ONCE(inst->dma_active));
+		if (rc) {
+			mutex_unlock(&inst->read_lock);
+			return rc;
+		}
+	}
+
+	if (!READ_ONCE(inst->dma_active)) {
+		mutex_unlock(&inst->read_lock);
+		return -EIO;
+	}
+
+	/* snapshot the buffer at tail: the callback never touches a buffer in
+	 * [tail, body), and read_lock keeps a second reader out */
+	tail_seen = READ_ONCE(inst->sg_index_tail);
+	slot = &inst->sg_bufs[tail_seen % SMI_SG_DATA_COUNT];
+	filled = READ_ONCE(slot->filled_bytes);
+	off = SMI_SG_CHUNK_SIZE - filled;
+	take = min_t(unsigned int, count, filled);
+	buffer_pos = (uint8_t *)smi_inst->bounce.buffer[slot->index];
+
+	if (!take) {
+		mutex_unlock(&inst->read_lock);
+		return -EAGAIN;
+	}
+	if (!buffer_pos) {
+		mutex_unlock(&inst->read_lock);
+		return -EIO;
+	}
+	if (copy_to_user(buf, buffer_pos + off, take)) {
+		mutex_unlock(&inst->read_lock);
+		return -EFAULT;
+	}
+
+	filled -= take;
+	WRITE_ONCE(slot->filled_bytes, filled);
+	if (!filled)
+		WRITE_ONCE(inst->sg_index_tail, tail_seen + 1);
+
+
+	mutex_unlock(&inst->read_lock);
+	return take;
 }
 
 /***************************************************************************/
 static ssize_t smi_stream_write_file(struct file *filp, const char __user *user_ptr, size_t count, loff_t *offs)
 {
-	int ret = 0;
-	unsigned int num_bytes_available = 0;
-	unsigned int num_to_push = 0;
-	unsigned int actual_copied = 0;
-	
 	struct bcm2835_smi_dev_instance *inst = filp->private_data;
-	
+	struct bcm2835_smi_instance *smi_inst = inst->smi_inst;
+	struct smi_sg_buf *slot;
+	uint8_t *buffer_pos;
+	uint32_t head_seen;
+	unsigned int off, take, room;
+	int rc;
+
+	if (!count)
+		return 0;
+
+		
+	if (!READ_ONCE(inst->dma_active))
+		return -EIO;
+
 	if (mutex_lock_interruptible(&inst->write_lock))
-	{
-		return -EAGAIN;
-	}
-	
-	if (kfifo_is_full(&inst->tx_fifo))
-	{
-		if(wait_event_interruptible(inst->poll_event,  !kfifo_is_full(&inst->tx_fifo)))
-		{
+		return -EINTR;
+
+	if (!smi_stream_tx_room(inst)) {
+		if (filp->f_flags & O_NONBLOCK) {
 			mutex_unlock(&inst->write_lock);
 			return -EAGAIN;
 		}
-		
-		
+		/* the completion callback wakes this queue on every period, and
+		 * a transfer stop clears dma_active and breaks the wait */
+		rc = wait_event_interruptible(inst->poll_event,	smi_stream_tx_room(inst) ||	!READ_ONCE(inst->dma_active));
+		if (rc) {
+			mutex_unlock(&inst->write_lock);
+			return rc;
+		}
 	}
+
+	if (!READ_ONCE(inst->dma_active)) {
+		mutex_unlock(&inst->write_lock);
+		return -EIO;
+	}
+
+	/* head - tail < ring depth means this slot is neither in flight nor
+	 * waiting to be scheduled; only this path writes its filled_bytes */
+	head_seen = READ_ONCE(inst->sg_index_head);
+	slot = &inst->sg_bufs[head_seen % SMI_SG_DATA_COUNT];
+	off = READ_ONCE(slot->filled_bytes);
+	room = SMI_SG_CHUNK_SIZE - off;
+	take = min_t(unsigned int, count, room);
+	buffer_pos = (uint8_t *)smi_inst->bounce.buffer[slot->index];
+
+	if (!take) {
+		mutex_unlock(&inst->write_lock);
+		return -EAGAIN;
+	}
+	if (!buffer_pos) {
+		mutex_unlock(&inst->write_lock);
+		return -EIO;
+	}
+	if (copy_from_user(buffer_pos + off, user_ptr, take)) {
+		mutex_unlock(&inst->write_lock);
+		return -EFAULT;
+	}
+
 	
-	// check how many bytes are available in the tx fifo
-	num_bytes_available = kfifo_avail(&inst->tx_fifo);
-	num_to_push = num_bytes_available > count ? count : num_bytes_available;
-	ret = kfifo_from_user(&inst->tx_fifo, user_ptr, num_to_push, &actual_copied);
+	if (READ_ONCE(inst->sg_index_head) == head_seen) {
+		off += take;
+		WRITE_ONCE(slot->filled_bytes, off);
+		if (off >= SMI_SG_CHUNK_SIZE) {
+			WRITE_ONCE(inst->sg_index_head, head_seen + 1);
+		}
+	}
 
 	mutex_unlock(&inst->write_lock);
-
-	return ret ? ret : (ssize_t)actual_copied;
+	return take;
 }
 
 /***************************************************************************/

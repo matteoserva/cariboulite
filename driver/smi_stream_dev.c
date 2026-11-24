@@ -766,6 +766,8 @@ int smi_transfer_start(struct bcm2835_smi_dev_instance *inst, enum dma_transfer_
 		 * its DONE interrupt is what keeps it refilled */
 		WRITE_ONCE(inst->rearm_allowed, true);
 	}
+
+	wake_up_interruptible(&inst->poll_event);
 	print_smil_registers_ext(inst,"post init 0");
 	return errors;
 }
@@ -789,6 +791,8 @@ void smi_transfer_stop(struct bcm2835_smi_dev_instance *inst)
 	spin_unlock_irqrestore(&inst->dma_lock, flags);
 
 	dmaengine_terminate_sync(inst->smi_inst->dma_chan);
+
+	wake_up_interruptible(&inst->poll_event);
 	
 	dev_info(inst->dev, "transfer stop, terminating smi transaction");
 	smi_disable_sync(inst);
@@ -1076,7 +1080,7 @@ static ssize_t smi_stream_read_file_fifo(struct file *file, char __user *buf, si
 		}
 	}
 
-	if (!READ_ONCE(inst->dma_active)) {
+	if (!READ_ONCE(inst->dma_active) || READ_ONCE(inst->dma_dir) != DMA_DEV_TO_MEM) {
 		mutex_unlock(&inst->read_lock);
 		return -EIO;
 	}
@@ -1148,7 +1152,7 @@ static ssize_t smi_stream_write_file(struct file *filp, const char __user *user_
 		}
 	}
 
-	if (!READ_ONCE(inst->dma_active)) {
+	if (!READ_ONCE(inst->dma_active) || READ_ONCE(inst->dma_dir) != DMA_MEM_TO_DEV) {
 		mutex_unlock(&inst->write_lock);
 		return -EIO;
 	}

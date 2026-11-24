@@ -221,159 +221,44 @@ static void caribou_smi_print_debug_stats(caribou_smi_st* dev, uint8_t *buffer, 
 }
 
 //=========================================================================
-static int caribou_smi_find_buffer_offset(caribou_smi_st* dev, uint8_t *buffer, size_t len)
-{
-    size_t offs = 0;
-    bool found = false;
-
-    if (len <= (CARIBOU_SMI_BYTES_PER_SAMPLE*4))
-    {
-        return 0;
-    }
-    //smi_utils_dump_hex(buffer, 16);
-
-    if (dev->debug_mode == caribou_smi_none)
-    {
-        for (offs = 0; offs<(len-(CARIBOU_SMI_BYTES_PER_SAMPLE*4)); offs++)
-        {
-            uint32_t s1 = *((uint32_t*)(&buffer[offs]));
-            uint32_t s2 = *((uint32_t*)(&buffer[offs+4]));
-            uint32_t s3 = *((uint32_t*)(&buffer[offs+8]));
-            uint32_t s4 = *((uint32_t*)(&buffer[offs+12]));
-			
-            //printf("%d => %08X\n", offs, s);
-            if ((s1 & 0x00070007) == 0x00000001 &&
-                (s2 & 0x00070007) == 0x00000001 &&
-                (s3 & 0x00070007) == 0x00000001 &&
-                (s4 & 0x00070007) == 0x00000001)
-            {
-                found = true;
-                break;
-            }
-        }
-    }
-    else if (dev->debug_mode == caribou_smi_push || dev->debug_mode == caribou_smi_pull)
-    {
-        for (offs = 0; offs<(len-CARIBOU_SMI_BYTES_PER_SAMPLE); offs++)
-        {
-            uint32_t s = /*__builtin_bswap32*/(*((uint32_t*)(&buffer[offs])));
-            //printf("%d => %08X, %08X\n", offs, s, caribou_smi_count_bit(s^CARIBOU_SMI_DEBUG_WORD));
-            if (smi_utils_count_bit(s^CARIBOU_SMI_DEBUG_WORD) < 4)
-            {
-                found = true;
-                break;
-            }
-        }
-    }
-    else
-    {
-        // the lfsr option
-        return 0;
-    }
-
-    if (found == false)
-    {
-        smi_utils_dump_hex(buffer, 16);
-        return -1;
-    }
-
-    return (int)offs;
-}
-
-//=========================================================================
 static int caribou_smi_rx_data_analyze(caribou_smi_st* dev,
                                 uint8_t* data, size_t data_length,
                                 caribou_smi_sample_complex_int16* samples_out,
                                 caribou_smi_sample_meta* meta_offset)
 {
-    int offs = 0;
-    size_t actual_length = data_length;                 // in bytes
-    int size_shortening_samples = 0;                    // in samples
+    /*
+     * The alignment check and the framing strip that used to happen here are
+     * done in the kernel driver now (smi_stream_dev.c): read() only returns
+     * whole, in-step samples with the payload already extracted, in the
+     * software format of firmware/doc/DATA_FORMAT.md. A buffer without
+     * framing is dropped by the driver with -EFAULT.
+     */
     uint32_t *actual_samples = (uint32_t*)(data);
-
     caribou_smi_sample_complex_int16* cmplx_vec = samples_out;
+    size_t i;
 
-    // find the offset and adjust
-    offs = caribou_smi_find_buffer_offset(dev, data, data_length);
-    if (offs > 0)
-    {
-        dev->align_resyncs++;
-        dev->align_dropped_samples += offs / CARIBOU_SMI_BYTES_PER_SAMPLE + 1;
-        // the first few are the interesting ones, after that only every 100th so
-        // that a permanently misaligned stream does not drown the log
-        if (dev->align_resyncs <= 3 || !(dev->align_resyncs % 100))
-        {
-            ZF_LOGW("SMI stream misaligned by %d bytes (sample phase %d of %d), "
-                    "resync #%u, %u samples dropped so far",
-                    offs,
-                    offs % CARIBOU_SMI_BYTES_PER_SAMPLE,
-                    CARIBOU_SMI_BYTES_PER_SAMPLE,
-                    dev->align_resyncs,
-                    dev->align_dropped_samples);
-        }
-    }
-    if (offs < 0)
-    {
-        dev->align_failures++;
-        ZF_LOGW("SMI framing not found in a %zu byte buffer (failure #%u), buffer dropped",
-                data_length, dev->align_failures);
-        return -1;
-    }
-
-    // adjust the lengths accroding to the sample mismatch
-    // this may be accompanied by a few samples losses (sphoradic OS
-    // scheduling) thus trying to stitch buffers one to another may
-    // be not effective. The single sample is interpolated
-    size_shortening_samples = (offs > 0) ? (offs / CARIBOU_SMI_BYTES_PER_SAMPLE + 1) : 0;
-    actual_length -= size_shortening_samples * CARIBOU_SMI_BYTES_PER_SAMPLE;
-    actual_samples = (uint32_t*)(data + offs);
-
-    // analyze the data
+    // a special functionality for debug modes
     if (dev->debug_mode != caribou_smi_none)
     {
-        caribou_smi_anayze_smi_debug(dev, (uint8_t*)actual_samples, actual_length);
+        caribou_smi_anayze_smi_debug(dev, data, data_length);
+        return 0;
     }
-    else
+
+    for (i = 0; i < data_length / CARIBOU_SMI_BYTES_PER_SAMPLE; i++)
     {
-        unsigned int i = 0;
-        // Print buffer
-        //smi_utils_dump_bin(buffer, 16);
+        uint32_t s = actual_samples[i];
 
-        // Data Structure (framing: (s & 0x00070007) == 0x00000001):
-        //  [ 31:19 ]  [ 18:16 ]   [ 15:3 ]    [ 2:0   ]
-        //  [Q sampl]  [fram='0']   [I sampl]   [fram='001']
-        //
-        // The payload is a full int16_t, left aligned in its half; the 3 LSB of
-        // each half are framing and are masked away here. The I / Q placement is
-        // the same on both channels and is guaranteed by the fabric, see
-        // firmware/doc/DATA_FORMAT.md.
-
-        for (i = 0; i < actual_length / CARIBOU_SMI_BYTES_PER_SAMPLE; i++)
+        // framing was checked by the driver, so it is locked on every sample
+        if (meta_offset) meta_offset[i].sync = 1;
+        if (cmplx_vec)
         {
-            uint32_t s = /*__builtin_bswap32*/(actual_samples[i]);
-
-            if (meta_offset) meta_offset[i].sync = s & 0x00000001;
-            if (cmplx_vec)
-            {
-                cmplx_vec[i].i = (int16_t)(s & 0xFFF8);
-                cmplx_vec[i].q = (int16_t)((s >> 16) & 0xFFF8);
-            }
-        }
-
-        // last sample interpolation (linear for I and Q or preserve)
-        if (size_shortening_samples > 0)
-        {
-            //cmplx_vec[i].i = 2*cmplx_vec[i-1].i - cmplx_vec[i-2].i;
-            //cmplx_vec[i].q = 2*cmplx_vec[i-1].q - cmplx_vec[i-2].q;
-
-            cmplx_vec[i].i = 110*cmplx_vec[i-1].i/100 - cmplx_vec[i-2].i/10;
-            cmplx_vec[i].q = 110*cmplx_vec[i-1].q/100 - cmplx_vec[i-2].q/10;
+            cmplx_vec[i].i = (int16_t)(s & 0xffff);
+            cmplx_vec[i].q = (int16_t)(s >> 16);
         }
     }
 
-    return offs;
+    return 0;
 }
-
 //=========================================================================
 static int caribou_smi_poll(caribou_smi_st* dev, uint32_t timeout_num_millisec, smi_stream_direction_en dir)
 {
@@ -498,7 +383,6 @@ int caribou_smi_init(caribou_smi_st* dev,
     char smi_file[] = "/dev/smi";
     struct smi_settings settings = {0};
     dev->read_temp_buffer = NULL;
-    dev->write_temp_buffer = NULL;
 
     ZF_LOGD("initializing caribou_smi");
 
@@ -544,9 +428,8 @@ int caribou_smi_init(caribou_smi_st* dev,
     // Initialize temporary buffers
     // we add additional bytes to allow data synchronization corrections
     dev->read_temp_buffer = malloc (dev->native_batch_len + 1024);
-    dev->write_temp_buffer = malloc (dev->native_batch_len + 1024);
 
-    if (dev->read_temp_buffer == NULL || dev->write_temp_buffer == NULL)
+    if (dev->read_temp_buffer == NULL)
     {
         ZF_LOGE("smi temporary buffers allocation failed");
         caribou_smi_close (dev);
@@ -567,7 +450,6 @@ int caribou_smi_close (caribou_smi_st* dev)
 {
     // release temporary buffers
     if (dev->read_temp_buffer) free(dev->read_temp_buffer);
-    if (dev->write_temp_buffer) free(dev->write_temp_buffer);
 
     // close smi device file
     return close (dev->filedesc);
@@ -643,11 +525,7 @@ int caribou_smi_read(caribou_smi_st* dev, caribou_smi_channel_en channel,
         }
         else
         {
-            int data_affset = caribou_smi_rx_data_analyze(dev, dev->read_temp_buffer, ret, sample_offset, meta_offset);
-            if (data_affset < 0)
-            {
-                return -3;
-            }
+            caribou_smi_rx_data_analyze(dev, dev->read_temp_buffer, ret, sample_offset, meta_offset);
 
             // A special functionality for debug modes
             if (dev->debug_mode != caribou_smi_none)
@@ -661,40 +539,6 @@ int caribou_smi_read(caribou_smi_st* dev, caribou_smi_channel_en channel,
     }
 
     return read_so_far;
-}
-
-#define SMI_TX_SAMPLE_SOF               (1<<2)
-#define SMI_TX_SAMPLE_MODEM_TX_CTRL     (1<<1)
-#define SMI_TX_SAMPLE_COND_TX_CTRL      (1<<0)
-//=========================================================================
-static void caribou_smi_generate_data(caribou_smi_st* dev, uint8_t* data, size_t data_length, caribou_smi_sample_complex_int16* sample_offset)
-{
-    caribou_smi_sample_complex_int16* cmplx_vec = sample_offset;  
-    uint32_t *samples = (uint32_t*)(data);
-	uint32_t *orig = (uint32_t*)(sample_offset);
-    
-    for (unsigned int i = 0; i < (data_length / CARIBOU_SMI_BYTES_PER_SAMPLE); i++)
-    {                    
-        /*
-        int32_t ii = cmplx_vec[i].i;
-        int32_t qq = cmplx_vec[i].q;
-		
-        uint32_t s = SMI_TX_SAMPLE_SOF | SMI_TX_SAMPLE_MODEM_TX_CTRL | SMI_TX_SAMPLE_COND_TX_CTRL; s <<= 5;
-        s |= (ii >> 8) & 0x1F; s <<= 8;
-        s |= (ii >> 1) & 0x7F; s <<= 2;
-        s |= (ii & 0x1); s <<= 6;
-        s |= (qq >> 7) & 0x3F; s <<= 8;
-        s |= (qq & 0x7F);
-		
-		//if (i < 2) printf("0x%08X\n", s);
-		
-        samples[i] = __builtin_bswap32(s);
-        */
-        // full int16_t range expected: clear the framing bits of each half and
-        // set the sync marker so the fabric accepts the group (DATA_FORMAT.md)
-        samples[i] = (orig[i] & 0xfff8fff8)  | 0x00000001;
-        
-    }
 }
 
 //=========================================================================
@@ -727,9 +571,10 @@ int caribou_smi_write(caribou_smi_st* dev, caribou_smi_channel_en channel,
         current_write_len &= 0xFFFFFFFC;
         if (!current_write_len) break;
 
-        caribou_smi_generate_data(dev, dev->write_temp_buffer, current_write_len, sample_offset);
-
-        int ret = caribou_smi_timeout_write(dev, dev->write_temp_buffer, current_write_len, to_millisec);
+        // no data formatting here anymore: the kernel driver puts the sync
+        // marker on and masks the framing bits off, so the samples go to
+        // write() as they are laid out in memory
+        int ret = caribou_smi_timeout_write(dev, (uint8_t*)sample_offset, current_write_len, to_millisec);
         if (ret < 0)
         {
             return -1;

@@ -73,18 +73,13 @@ typedef struct
     smi_stream_state_en state;
     
     uint8_t *read_temp_buffer;
-    uint8_t *write_temp_buffer;
     
     bool invert_iq;
 
-	// RX framing accounting, filled by caribou_smi_rx_data_analyze(). The fabric
-	// read sequencer has nothing on the SMI bus to lock onto, so a buffer whose
-	// first sample does not start at offset 0 means the session started off the
-	// sample boundary: the stream is still usable after a byte shift, but whole
-	// samples were fetched and thrown away to get there.
-	uint32_t align_resyncs;			// buffers that needed a byte shift to lock
-	uint32_t align_dropped_samples;		// samples sacrificed by those shifts
-	uint32_t align_failures;			// buffers where no framing was found at all
+	// RX sample alignment and data formatting moved to the kernel driver
+	// (smi_stream_dev.c): it checks the framing, drops what is out of step
+	// (dmesg warns) and hands payload-only samples over. Nothing to account
+	// for here anymore.
 
 	// debugging
 	caribou_smi_debug_mode_en debug_mode;

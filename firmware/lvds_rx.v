@@ -18,7 +18,7 @@ module lvds_rx (
     r_fifo_data  <= {r_fifo_data[33:0], i_ddr_data};
   end
 
-  wire [25:0] w_frame_word = {r_fifo_data[27:15],r_fifo_data[13:1]};
+  wire [25:0] w_frame_word = {r_fifo_data[29:17],r_fifo_data[13:1]};
 
   reg r_sample_ready;
 

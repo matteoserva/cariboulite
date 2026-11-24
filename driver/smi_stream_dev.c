@@ -158,6 +158,7 @@ static void stream_smi_write_dma_callback(void *param);
 void smi_transfer_stop(struct bcm2835_smi_dev_instance *inst);
 void print_smil_registers(struct bcm2835_smi_dev_instance *inst);
 static int stream_smi_submit_sg_buf(struct bcm2835_smi_dev_instance *inst, unsigned int idx);
+static bool smi_stream_rx_data_ready(struct bcm2835_smi_dev_instance *inst);
 
 //static struct bcm2835_smi_dev_instance *inst = NULL;
 
@@ -517,7 +518,6 @@ static void stream_smi_read_dma_callback(void *param)
 	struct bcm2835_smi_dev_instance *inst = buf->inst;
 	struct bcm2835_smi_instance *smi_inst = inst->smi_inst;
 	unsigned long flags;
-	bool data_ready = false;
 
 	spin_lock_irqsave(&inst->dma_lock, flags);
 	if (!inst->dma_active) {
@@ -530,12 +530,9 @@ static void stream_smi_read_dma_callback(void *param)
 		inst->sg_bufs[inst->sg_index_body % SMI_SG_DATA_COUNT].filled_bytes =
 			SMI_SG_CHUNK_SIZE;
 		inst->sg_index_body++;
-		data_ready = true;
 	}
 
-	uint32_t used_slots = inst->sg_index_head - inst->sg_index_tail;
-	/* re-arm: one slot per period, into the ring while the reader keeps up */
-	if (used_slots < SMI_SG_DATA_COUNT) {
+	if ((inst->sg_index_head - inst->sg_index_tail) < SMI_SG_DATA_COUNT) {
 		unsigned int idx = inst->sg_index_head % SMI_SG_DATA_COUNT;
 
 		if (stream_smi_submit_sg_buf(inst, idx) == 0) {
@@ -562,10 +559,9 @@ static void stream_smi_read_dma_callback(void *param)
 	inst->current_read_chunk++;
 	spin_unlock_irqrestore(&inst->dma_lock, flags);
 
-	if (data_ready) {
-		inst->readable = true;
+	inst->readable = smi_stream_rx_data_ready(inst);
+	if (inst->readable)
 		wake_up_interruptible(&inst->poll_event);
-	}
 }
 
 static void stream_smi_write_dma_callback(void *param)
@@ -683,7 +679,7 @@ static int stream_smi_dma_init_sg(struct bcm2835_smi_dev_instance *inst,
 				break;
 		}
 	} else {
-		for (i = 0; i < SMI_SG_DATA_COUNT; i++) {
+		for (i = 0; i < SMI_SG_DATA_COUNT - 1; i++) {
 			ret = stream_smi_submit_sg_buf(inst, i);
 			if (ret)
 				break;

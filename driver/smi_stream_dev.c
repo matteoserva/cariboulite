@@ -83,17 +83,24 @@ MODULE_PARM_DESC(fifo_mtu_multiplier, "the number of MTUs (N*MTU_SIZE) to alloca
 MODULE_PARM_DESC(addr_dir_offset, "GPIO_SA[4:0] offset of the channel direction (default cariboulite 2), valid: [0..4] or (-1) if unused");
 MODULE_PARM_DESC(addr_ch_offset, "GPIO_SA[4:0] offset of the channel select (default cariboulite 3), valid: [0..4] or (-1) if unused");
 
-#define SMI_SG_BUF_COUNT 3
-#define SMI_SG_USER_COUNT 2
-#define SMI_SG_CHUNK_SIZE (DMA_BOUNCE_BUFFER_SIZE)
 
-#define SMI_SG_DATA_COUNT 2
+#define SMI_SG_BUFFERS_PER_BOUNCE_BUFFER 2
+
+#define SMI_SG_CHUNK_SIZE (DMA_BOUNCE_BUFFER_SIZE / SMI_SG_BUFFERS_PER_BOUNCE_BUFFER)
+
+#define SMI_SG_DATA_COUNT 4
+#define SMI_SG_BUF_COUNT  (SMI_SG_DATA_COUNT + 1)
 #define SMI_SG_ZERO_IDX   SMI_SG_DATA_COUNT
+
+/* map a slot index to the bounce buffer half that backs it */
+#define SMI_SG_BOUNCE_IDX(i) ((i) / SMI_SG_BUFFERS_PER_BOUNCE_BUFFER)
+#define SMI_SG_BOUNCE_OFF(i) (((i) % SMI_SG_BUFFERS_PER_BOUNCE_BUFFER) * SMI_SG_CHUNK_SIZE)
 
 struct smi_sg_buf {
 	struct bcm2835_smi_dev_instance *inst;
-	unsigned int index; /* 0 or 1 */
+	unsigned int index;
 	struct scatterlist sgl;
+	void *buffer;
 	uint32_t filled_bytes;
 };
 
@@ -616,7 +623,8 @@ static int stream_smi_submit_sg_buf(struct bcm2835_smi_dev_instance *inst,
 	buf = &inst->sg_bufs[idx];
 
 	sg_init_table(&buf->sgl, 1);
-	sg_dma_address(&buf->sgl) = smi_inst->bounce.phys[idx];
+	sg_dma_address(&buf->sgl) = smi_inst->bounce.phys[SMI_SG_BOUNCE_IDX(idx)] +
+				     SMI_SG_BOUNCE_OFF(idx);
 	sg_dma_len(&buf->sgl) = SMI_SG_CHUNK_SIZE;
 
 	desc = dmaengine_prep_slave_sg(smi_inst->dma_chan,
@@ -649,10 +657,10 @@ static int stream_smi_dma_init_sg(struct bcm2835_smi_dev_instance *inst,
 	unsigned int i;
 	int ret = 0;
 
-    // check if we have enough buffer slots
-	BUILD_BUG_ON(DMA_BOUNCE_BUFFER_COUNT < (SMI_SG_DATA_COUNT + 1) );
+	BUILD_BUG_ON(DMA_BOUNCE_BUFFER_COUNT * SMI_SG_BUFFERS_PER_BOUNCE_BUFFER < SMI_SG_BUF_COUNT);
 	
-	memset(smi_inst->bounce.buffer[SMI_SG_ZERO_IDX], 0, DMA_BOUNCE_BUFFER_SIZE);
+	memset((uint8_t *)smi_inst->bounce.buffer[SMI_SG_BOUNCE_IDX(SMI_SG_ZERO_IDX)] +
+	       SMI_SG_BOUNCE_OFF(SMI_SG_ZERO_IDX), 0, SMI_SG_CHUNK_SIZE);
 
 	spin_lock_irqsave(&inst->dma_lock, flags);
 	inst->dma_dir = dir;
@@ -664,6 +672,10 @@ static int stream_smi_dma_init_sg(struct bcm2835_smi_dev_instance *inst,
 	for (i = 0; i < SMI_SG_BUF_COUNT; i++) {
 		inst->sg_bufs[i].inst = inst;
 		inst->sg_bufs[i].index = i;
+		/* cpu pointer to this slot's half of its bounce buffer */
+		inst->sg_bufs[i].buffer =
+			(uint8_t *)smi_inst->bounce.buffer[SMI_SG_BOUNCE_IDX(i)] +
+			SMI_SG_BOUNCE_OFF(i);
 		/* no stale partial fills across sessions */
 		inst->sg_bufs[i].filled_bytes = 0;
 	}
@@ -1039,7 +1051,6 @@ static bool smi_stream_tx_room(struct bcm2835_smi_dev_instance *inst)
 static ssize_t smi_stream_read_file_fifo(struct file *file, char __user *buf, size_t count, loff_t *ppos)
 {
 	struct bcm2835_smi_dev_instance *inst = file->private_data;
-	struct bcm2835_smi_instance *smi_inst = inst->smi_inst;
 	struct smi_sg_buf *slot;
 	uint8_t *buffer_pos;
 	uint32_t tail_seen;
@@ -1088,7 +1099,7 @@ static ssize_t smi_stream_read_file_fifo(struct file *file, char __user *buf, si
 	filled = READ_ONCE(slot->filled_bytes);
 	off = SMI_SG_CHUNK_SIZE - filled;
 	take = min_t(unsigned int, count, filled);
-	buffer_pos = (uint8_t *)smi_inst->bounce.buffer[slot->index];
+	buffer_pos = (uint8_t *)slot->buffer;
 
 	if (!take) {
 		mutex_unlock(&inst->read_lock);
@@ -1117,7 +1128,6 @@ static ssize_t smi_stream_read_file_fifo(struct file *file, char __user *buf, si
 static ssize_t smi_stream_write_file(struct file *filp, const char __user *user_ptr, size_t count, loff_t *offs)
 {
 	struct bcm2835_smi_dev_instance *inst = filp->private_data;
-	struct bcm2835_smi_instance *smi_inst = inst->smi_inst;
 	struct smi_sg_buf *slot;
 	uint8_t *buffer_pos;
 	uint32_t head_seen;
@@ -1160,7 +1170,7 @@ static ssize_t smi_stream_write_file(struct file *filp, const char __user *user_
 	off = READ_ONCE(slot->filled_bytes);
 	room = SMI_SG_CHUNK_SIZE - off;
 	take = min_t(unsigned int, count, room);
-	buffer_pos = (uint8_t *)smi_inst->bounce.buffer[slot->index];
+	buffer_pos = (uint8_t *)slot->buffer;
 
 	if (!take) {
 		mutex_unlock(&inst->write_lock);

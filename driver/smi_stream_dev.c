@@ -495,6 +495,17 @@ static void smi_transform_rx(uint8_t *buf, size_t len)
 		w[i] &= SMI_SAMPLE_MASK;
 }
 
+static bool smi_samples_rx_valid_format(uint8_t *buf, size_t len)
+{
+	uint32_t *w = (uint32_t *)buf;
+	size_t i, n = len / sizeof(uint32_t);
+
+	for (i = 0; i < n; i++)
+		if ((w[i] & ~SMI_SAMPLE_MASK) != SMI_SAMPLE_MARKER) 
+			return false;
+	return true;
+}
+
 static void stream_smi_read_dma_callback(void *param)
 {
 	struct smi_sg_buf *buf = param;
@@ -1005,6 +1016,7 @@ static ssize_t smi_stream_read_file_fifo(struct file *file, char __user *buf, si
 	uint32_t available_slots;
 	unsigned int off, take, filled;
 	int rc;
+	bool samples_valid = false;
 
 	if (buf == NULL)
 	{
@@ -1048,6 +1060,9 @@ static ssize_t smi_stream_read_file_fifo(struct file *file, char __user *buf, si
 	filled = READ_ONCE(slot->filled_bytes);
 	off = SMI_SG_CHUNK_SIZE - filled;
 	take = min_t(unsigned int, count, filled);
+	
+	take = (take /4) * 4; //take a multiple of 4;
+	
 	buffer_pos = (uint8_t *)slot->buffer;
 
 	if (!take) {
@@ -1058,18 +1073,36 @@ static ssize_t smi_stream_read_file_fifo(struct file *file, char __user *buf, si
 		mutex_unlock(&inst->read_lock);
 		return -EIO;
 	}
-	if (copy_to_user(buf, buffer_pos + off, take)) {
+	
+	{
+		smp_rmb(); 
+		samples_valid = smi_samples_rx_valid_format(buffer_pos + off, take);
+	}
+	
+	if(!samples_valid)
+	{
+		dev_warn_ratelimited(inst->dev, 	"rx framing check failed on %u bytes, buffer dropped", take);
+		WRITE_ONCE(slot->filled_bytes, 0);
+		WRITE_ONCE(inst->sg_index_tail, tail_seen + 1);
 		mutex_unlock(&inst->read_lock);
 		return -EFAULT;
 	}
+	smi_transform_rx(buffer_pos + off, take);
+	rc = copy_to_user(buf, buffer_pos + off, take) ? -EFAULT : 0;
 
+	/* commit the consumption whether the copy failed or not: the slice was
+	 * stripped in place by smi_transform_rx, so the bytes it covers can never
+	 * pass the check again and must not survive as readable data */
 	filled -= take;
 	WRITE_ONCE(slot->filled_bytes, filled);
 	if (!filled)
 		WRITE_ONCE(inst->sg_index_tail, tail_seen + 1);
 
-
 	mutex_unlock(&inst->read_lock);
+
+	if (rc)
+		return rc;
+
 	return take;
 }
 
@@ -1139,6 +1172,8 @@ static ssize_t smi_stream_write_file(struct file *filp, const char __user *user_
 		off += take;
 		WRITE_ONCE(slot->filled_bytes, off);
 		if (off >= SMI_SG_CHUNK_SIZE) {
+			smi_transform_tx(buffer_pos, SMI_SG_CHUNK_SIZE);
+			dma_wmb();
 			WRITE_ONCE(inst->sg_index_head, head_seen + 1);
 		}
 	}

@@ -16,8 +16,8 @@ USERSPACE_SMI_DIR="../software/libcariboulite/src/caribou_smi/kernel"
 ## FUNCTIONS
 install() {
     local mtu_mult=$1   # ignored: fifo_mtu_multiplier went away with the kfifo buffering
-    local dir_offs=${2:-2}
-    local ch_offs=${3:-3}
+    local dir_offs=$2   # ignored: addr_dir_offset is a compile-time constant now
+    local ch_offs=$3    # ignored: addr_ch_offset is a compile-time constant now
 
     printf "${GREEN}Installation started...${NC}\n"
     printf "\n[  1  ] ${GREEN}Updating kernel headers and needed software${NC}\n"
@@ -77,9 +77,8 @@ install() {
     echo "# load SMI stream driver on startup" | sudo tee "/etc/modules-load.d/smi_stream_mod.conf" > /dev/null
     echo "smi_stream_dev" | sudo tee -a "/etc/modules-load.d/smi_stream_mod.conf" > /dev/null
 
-    printf "\n[  7  ] ${GREEN}Adding modprobe configuration ${dir_offs}, ${ch_offs}${NC}\n"
-    echo "# SMI STREAM DEV specific options" | sudo tee "/etc/modprobe.d/smi_stream_mod_cariboulite.conf" > /dev/null
-    echo "options smi_stream_dev addr_dir_offset=${dir_offs} addr_ch_offset=${ch_offs}" | sudo tee -a "/etc/modprobe.d/smi_stream_mod_cariboulite.conf" > /dev/null
+    printf "\n[  7  ] ${GREEN}Modprobe configuration skipped${NC} (address line offsets ${dir_offs:-2}/${ch_offs:-3} are fixed by the fabric, compiled into the module)\n"
+    sudo rm -f "/etc/modprobe.d/smi_stream_mod_cariboulite.conf"
 
     printf "\n[  8  ] ${GREEN}Adding UDEV rules${NC}\n"
     cd ${ROOT_DIR}/udev
@@ -141,7 +140,7 @@ elif [ "$1" == "uninstall" ]; then
 
     exit 0
 else
-    printf "${CYAN}Usage: $0 [install|uninstall] <ignored dir_offs ch_offs>${NC}\n"
+    printf "${CYAN}Usage: $0 [install|uninstall] <ignored mtu_mult dir_offs ch_offs>${NC}\n"
     exit 1
 fi
 

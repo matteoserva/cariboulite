@@ -67,17 +67,15 @@
 
 
 // MODULE SPECIFIC PARAMETERS
-// the modules.d line is as follows: "options smi_stream_dev addr_dir_offset=2 addr_ch_offset=3"
-static int              addr_dir_offset = 2;    // GPIO_SA[4:0] offset of the channel direction
-static int              addr_ch_offset = 3;     // GPIO_SA[4:0] offset of the channel select
+// The GPIO_SA[4:0] offsets carrying the channel direction and the channel
+// select are compile-time constants (SMI_STREAM_ADDR_DIR_OFFSET /
+// SMI_STREAM_ADDR_CH_OFFSET, in smi_stream_dev.h): they are wired by the FPGA
+// fabric, so there used to be module parameters for them, but they can never
+// legitimately differ from the fabric wiring. Do not turn them back into
+// tunables - if they ever change, the fabric changed and the driver must be
+// rebuilt with it.
 
 #define SMI_TRANSFER_MULTIPLIER 64
-
-module_param(addr_dir_offset, int, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP);
-module_param(addr_ch_offset, int, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP);
-
-MODULE_PARM_DESC(addr_dir_offset, "GPIO_SA[4:0] offset of the channel direction (default cariboulite 2), valid: [0..4] or (-1) if unused");
-MODULE_PARM_DESC(addr_ch_offset, "GPIO_SA[4:0] offset of the channel select (default cariboulite 3), valid: [0..4] or (-1) if unused");
 
 
 #define SMI_SG_BUFFERS_PER_BOUNCE_BUFFER 2
@@ -212,23 +210,23 @@ void print_smil_registers_ext(struct bcm2835_smi_dev_instance *inst,const char* 
 
 static unsigned int calc_address_from_state(smi_stream_state_en state)
 {
-	unsigned int return_val = (smi_stream_dir_device_to_smi<<addr_dir_offset) | (smi_stream_channel_0<<addr_ch_offset);
+	unsigned int return_val = (smi_stream_dir_device_to_smi<<SMI_STREAM_ADDR_DIR_OFFSET) | (smi_stream_channel_0<<SMI_STREAM_ADDR_CH_OFFSET);
 	if (state == smi_stream_rx_channel_0)
     {
-        return_val = (smi_stream_dir_device_to_smi<<addr_dir_offset) | (smi_stream_channel_0<<addr_ch_offset);
+        return_val = (smi_stream_dir_device_to_smi<<SMI_STREAM_ADDR_DIR_OFFSET) | (smi_stream_channel_0<<SMI_STREAM_ADDR_CH_OFFSET);
     }
     else if (state == smi_stream_rx_channel_1)
     {
-        return_val = (smi_stream_dir_device_to_smi<<addr_dir_offset) | (smi_stream_channel_1<<addr_ch_offset);
+        return_val = (smi_stream_dir_device_to_smi<<SMI_STREAM_ADDR_DIR_OFFSET) | (smi_stream_channel_1<<SMI_STREAM_ADDR_CH_OFFSET);
     }
     else if (state == smi_stream_tx_channel)
     { 
-        return_val = smi_stream_dir_smi_to_device<<addr_dir_offset;
+        return_val = smi_stream_dir_smi_to_device<<SMI_STREAM_ADDR_DIR_OFFSET;
     }
     else
     {
 		// put device in highZ to be safe
-		return_val = smi_stream_dir_smi_to_device<<addr_dir_offset;
+		return_val = smi_stream_dir_smi_to_device<<SMI_STREAM_ADDR_DIR_OFFSET;
 		
     }
     return return_val;
@@ -868,37 +866,39 @@ static long smi_stream_ioctl(struct file *file, unsigned int cmd, unsigned long 
 		break;
 	}
         //-------------------------------
+	// The address line offsets are fixed by the FPGA fabric, so they are constants
+	// now. The setters only survive as an acceptance check, so that an older
+	// libcariboulite that still pushes 2/3 keeps working; the ioctl numbers stay
+	// reserved so no future ioctl can reuse the slots.
 	case SMI_STREAM_IOC_SET_ADDR_DIR_OFFSET:
 	{
         int temp = (int)arg;
-        if (temp > 4 || temp < -1)
+        if (temp != SMI_STREAM_ADDR_DIR_OFFSET)
         {
-            dev_err(inst->dev, "Parameter error: 0<=addr_dir_offset<=4 or (-1 - unused), got %d", temp);
+            dev_err(inst->dev, "addr_dir_offset is fixed by the fabric to %d, got %d", SMI_STREAM_ADDR_DIR_OFFSET, temp);
             return -EINVAL;
         }
-        dev_info(inst->dev, "Setting address direction indication offset to %d", temp);
-        addr_dir_offset = temp;
+        dev_dbg(inst->dev, "addr_dir_offset is a fabric constant (%d)", temp);
 		break;
 	}
     //-------------------------------
 	case SMI_STREAM_IOC_SET_ADDR_CH_OFFSET:
 	{
         int temp = (int)arg;
-        if (temp > 4 || temp < -1)
+        if (temp != SMI_STREAM_ADDR_CH_OFFSET)
         {
-            dev_err(inst->dev, "Parameter error: 0<=addr_ch_offset<=4 or (-1 - unused), got %d", temp);
+            dev_err(inst->dev, "addr_ch_offset is fixed by the fabric to %d, got %d", SMI_STREAM_ADDR_CH_OFFSET, temp);
             return -EINVAL;
         }
-        dev_info(inst->dev, "Setting address channel indication offset to %d", temp);
-        addr_ch_offset = temp;
+        dev_dbg(inst->dev, "addr_ch_offset is a fabric constant (%d)", temp);
 		break;
 	}
-    
     //-------------------------------
 	case SMI_STREAM_IOC_GET_ADDR_DIR_OFFSET:
 	{
-        dev_dbg(inst->dev, "Reading address direction indication offset of %d", addr_dir_offset);
-		if (copy_to_user((void *)arg, &addr_dir_offset, sizeof(addr_dir_offset)))
+        int val = SMI_STREAM_ADDR_DIR_OFFSET;
+        dev_dbg(inst->dev, "Reading address direction indication offset of %d", val);
+		if (copy_to_user((void *)arg, &val, sizeof(val)))
 		{
 			dev_err(inst->dev, "addr_dir_offset copy failed.");
 		}
@@ -907,8 +907,9 @@ static long smi_stream_ioctl(struct file *file, unsigned int cmd, unsigned long 
     //-------------------------------
 	case SMI_STREAM_IOC_GET_ADDR_CH_OFFSET:
 	{
-        dev_dbg(inst->dev, "Reading address channel indication offset of %d", addr_ch_offset);
-		if (copy_to_user((void *)arg, &addr_ch_offset, sizeof(addr_ch_offset)))
+        int val = SMI_STREAM_ADDR_CH_OFFSET;
+        dev_dbg(inst->dev, "Reading address channel indication offset of %d", val);
+		if (copy_to_user((void *)arg, &val, sizeof(val)))
 		{
 			dev_err(inst->dev, "addr_ch_offset copy failed.");
 		}
@@ -1205,28 +1206,15 @@ static int smi_stream_dev_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	struct device_node *smi_node;
 
-	printk(KERN_INFO DRIVER_NAME": smi_stream_dev_probe (addr_dir_offset=%d, addr_ch_offset=%d)\n",
-                                    addr_dir_offset,
-                                    addr_ch_offset);
-    
-    // Check parameters
-    if (addr_dir_offset > 4 || addr_dir_offset < -1)
-    {
-        dev_err(dev, "Parameter error: 0<=addr_dir_offset<=4 or (-1 - unused)");
-		return -EINVAL;
-    }
-    
-    if (addr_ch_offset > 4 || addr_ch_offset < -1)
-    {
-        dev_err(dev, "Parameter error: 0<=addr_ch_offset<=4 or (-1 - unused)");
-		return -EINVAL;
-    }
-    
-    if (addr_dir_offset == addr_ch_offset && addr_dir_offset != -1)
-    {
-        dev_err(dev, "Parameter error: addr_ch_offset should be different than addr_dir_offset");
-		return -EINVAL;
-    }
+	printk(KERN_INFO DRIVER_NAME": smi_stream_dev_probe (addr_dir_offset=%d, addr_ch_offset=%d, fixed by the fabric)\n",
+                                    SMI_STREAM_ADDR_DIR_OFFSET,
+                                    SMI_STREAM_ADDR_CH_OFFSET);
+
+    // The offsets come from the fabric wiring, so a mismatch here is a build
+    // mistake rather than a runtime condition
+    BUILD_BUG_ON(SMI_STREAM_ADDR_DIR_OFFSET > 4 || SMI_STREAM_ADDR_DIR_OFFSET < 0);
+    BUILD_BUG_ON(SMI_STREAM_ADDR_CH_OFFSET > 4 || SMI_STREAM_ADDR_CH_OFFSET < 0);
+    BUILD_BUG_ON(SMI_STREAM_ADDR_DIR_OFFSET == SMI_STREAM_ADDR_CH_OFFSET);
 
 	if (!dev->of_node) 
 	{

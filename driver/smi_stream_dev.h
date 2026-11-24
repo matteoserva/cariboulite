@@ -72,6 +72,18 @@ typedef enum
     smi_stream_tx_channel = 3,
 } smi_stream_state_en;
 
+// GPIO_SA[4:0] offsets of the SMI address lines that carry the streaming
+// direction and the channel select. These are NOT tunables: they are fixed by
+// the FPGA fabric wiring, per firmware/top.v -
+//   GPIO3_SA2 -> direction (i_smi_a2 gates the SMI data bus drivers: 0 = RPI=>FPGA
+//                                              TX/highZ, 1 = FPGA=>RPI push-pull RX)
+//   GPIO2_SA3 -> RX09 / RX24 channel select
+// so the SMI address word keeps bit 2 as the direction bit and bit 3 as the
+// channel bit. Changing either value means rewiring the fabric, not reloading
+// the module.
+#define SMI_STREAM_ADDR_DIR_OFFSET 2
+#define SMI_STREAM_ADDR_CH_OFFSET  3
+
 #ifdef __KERNEL__
 struct bcm2835_smi_instance {
 	struct device *dev;
@@ -103,9 +115,13 @@ struct bcm2835_smi_instance {
 // SMI_STREAM_IOC_SET_FIFO_MULT was (BCM2835_SMI_IOC_MAX+4): kfifo era, removed
 #define SMI_STREAM_IOC_SET_ADDR_DIR_OFFSET 	    _IO(BCM2835_SMI_IOC_MAGIC,(BCM2835_SMI_IOC_MAX+5))
 #define SMI_STREAM_IOC_SET_ADDR_CH_OFFSET 	    _IO(BCM2835_SMI_IOC_MAGIC,(BCM2835_SMI_IOC_MAX+6))
+// the two SET_ADDR_*_OFFSET above only accept the fabric constants now
+// (SMI_STREAM_ADDR_*_OFFSET); they are kept as an acceptance check for older
+// userspace, and their slots stay reserved either way
 // SMI_STREAM_IOC_GET_FIFO_MULT was (BCM2835_SMI_IOC_MAX+7): kfifo era, removed
 #define SMI_STREAM_IOC_GET_ADDR_DIR_OFFSET 	    _IO(BCM2835_SMI_IOC_MAGIC,(BCM2835_SMI_IOC_MAX+8))
 #define SMI_STREAM_IOC_GET_ADDR_CH_OFFSET 	    _IO(BCM2835_SMI_IOC_MAGIC,(BCM2835_SMI_IOC_MAX+9))
+// the two GET_ADDR_*_OFFSET above report the fabric constants
 // SMI_STREAM_IOC_FLUSH_FIFO is (BCM2835_SMI_IOC_MAX+10): kfifo era, kept as a no-op
 #define SMI_STREAM_IOC_FLUSH_FIFO 	            _IO(BCM2835_SMI_IOC_MAGIC,(BCM2835_SMI_IOC_MAX+10))
 

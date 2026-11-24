@@ -149,22 +149,11 @@ static int caribou_smi_setup_settings (caribou_smi_st* dev, struct smi_settings 
         return -1;
     }
     
-    // set the address line parameters
-    int address_dir_offset = 2;
-    if (ioctl(dev->filedesc, SMI_STREAM_IOC_SET_ADDR_DIR_OFFSET, address_dir_offset) != 0)
-    {
-        ZF_LOGE("failed writing ioctl to the smi fd (address_dir_offset)");
-        return -1;
-    }
-    
-    // set the address line parameters
-    int address_channel_offset = 3;
-    if (ioctl(dev->filedesc, SMI_STREAM_IOC_SET_ADDR_CH_OFFSET, address_channel_offset) != 0)
-    {
-        ZF_LOGE("failed writing ioctl to the smi fd (address_channel_offset)");
-        return -1;
-    }
-    
+    // The SMI address line offsets (GPIO_SA2 direction / GPIO_SA3 channel) are
+    // fixed by the FPGA fabric, so they are compile-time constants shared by the
+    // driver and this library (SMI_STREAM_ADDR_DIR_OFFSET / SMI_STREAM_ADDR_CH_OFFSET
+    // in kernel/smi_stream_dev.h). Nothing to push here anymore.
+
     return 0;
 }
 

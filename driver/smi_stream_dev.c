@@ -91,6 +91,7 @@ struct smi_sg_buf {
 	struct bcm2835_smi_dev_instance *inst;
 	unsigned int index; /* 0 or 1 */
 	struct scatterlist sgl;
+	uint32_t filled_bytes;
 };
 
 struct bcm2835_smi_dev_instance 
@@ -116,6 +117,11 @@ struct bcm2835_smi_dev_instance
 	dma_async_tx_callback dma_callback;
 	bool dma_active;
 	spinlock_t dma_lock;
+	uint32_t sg_index_head;
+	uint32_t sg_index_body;
+	uint32_t sg_index_tail;
+	
+	
 	
 	//other
 	int smi_irq;

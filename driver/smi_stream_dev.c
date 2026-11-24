@@ -583,7 +583,10 @@ static void stream_smi_write_dma_callback(void *param)
 
     // ho completato un buffer dati?
 	if (buf->index < SMI_SG_DATA_COUNT)
+	{
+		inst->sg_bufs[inst->sg_index_tail % SMI_SG_DATA_COUNT].filled_bytes =0;
 		inst->sg_index_tail++;
+	}
 
 	uint32_t available_for_submit = inst->sg_index_head - inst->sg_index_body;
 	if (( available_for_submit > 0) &&  (stream_smi_submit_sg_buf(inst, inst->sg_index_body % SMI_SG_DATA_COUNT) == 0)) {

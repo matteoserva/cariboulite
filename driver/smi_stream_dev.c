@@ -57,7 +57,6 @@
 #include <linux/aio.h>
 #include <linux/delay.h>
 #include <linux/mutex.h>
-#include <linux/kfifo.h>
 #include <linux/wait.h>
 #include <linux/poll.h>
 #include <linux/init.h>
@@ -68,18 +67,15 @@
 
 
 // MODULE SPECIFIC PARAMETERS
-// the modules.d line is as follows: "options smi_stream_dev fifo_mtu_multiplier=6 addr_dir_offset=2 addr_ch_offset=3"
-static int              fifo_mtu_multiplier = 6;// How many MTUs to allocate for kfifo's
+// the modules.d line is as follows: "options smi_stream_dev addr_dir_offset=2 addr_ch_offset=3"
 static int              addr_dir_offset = 2;    // GPIO_SA[4:0] offset of the channel direction
 static int              addr_ch_offset = 3;     // GPIO_SA[4:0] offset of the channel select
 
 #define SMI_TRANSFER_MULTIPLIER 64
 
-module_param(fifo_mtu_multiplier, int, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP);
 module_param(addr_dir_offset, int, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP);
 module_param(addr_ch_offset, int, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP);
 
-MODULE_PARM_DESC(fifo_mtu_multiplier, "the number of MTUs (N*MTU_SIZE) to allocate for kfifo's (default 6) valid: [3..33]");
 MODULE_PARM_DESC(addr_dir_offset, "GPIO_SA[4:0] offset of the channel direction (default cariboulite 2), valid: [0..4] or (-1) if unused");
 MODULE_PARM_DESC(addr_ch_offset, "GPIO_SA[4:0] offset of the channel select (default cariboulite 3), valid: [0..4] or (-1) if unused");
 
@@ -139,10 +135,6 @@ struct bcm2835_smi_dev_instance
 	int smi_irq;
 	bool rearm_allowed;
 	spinlock_t rearm_lock;
-	struct kfifo rx_fifo;
-	struct kfifo tx_fifo;
-	uint8_t* rx_fifo_buffer;
-	uint8_t* tx_fifo_buffer;
 	smi_stream_state_en state;
 	struct mutex read_lock;
 	struct mutex write_lock;
@@ -248,19 +240,6 @@ static inline int smi_is_active(struct bcm2835_smi_instance *inst)
 	return read_smi_reg(inst, SMICS) & SMICS_ACTIVE;
 }
 
-// dump the tx kfifo, only legal while the tx dma consumer is stopped
-// (the write callback drains it while the stream state is tx)
-static bool smi_stream_tx_can_flush(struct bcm2835_smi_dev_instance *inst)
-{
-	bool can;
-	unsigned long flags;
-
-	spin_lock_irqsave(&inst->state_lock, flags);
-	can = (inst->state != smi_stream_tx_channel);
-	spin_unlock_irqrestore(&inst->state_lock, flags);
-	return can;
-}
-
 static long set_state(struct bcm2835_smi_dev_instance *inst,smi_stream_state_en new_state)
 {
 	unsigned int new_address = calc_address_from_state(new_state);
@@ -283,10 +262,7 @@ static long set_state(struct bcm2835_smi_dev_instance *inst,smi_stream_state_en 
 		{
 			smi_transfer_stop(inst);
 			// drop any samples still queued for tx, so they are not
-			// transmitted on a future tx restart (the dma consumer is
-			// stopped here, so reset_out is safe against a concurrent
-			// producer that only touches the 'in' index)
-			kfifo_reset_out(&inst->tx_fifo);
+			// transmitted on a future tx restart
 			inst->invalidate_tx_buffers = 1;
 		}
 		else
@@ -603,9 +579,9 @@ static void stream_smi_write_dma_callback(void *param)
 	dma_async_issue_pending(smi_inst->dma_chan);
 
 	dev_info_ratelimited(inst->dev,
-			     "tx cb buf=%u h=%u b=%u t=%u fifo=%u\n",
+			     "tx cb buf=%u h=%u b=%u t=%u\n",
 			     buf->index, inst->sg_index_head, inst->sg_index_body,
-			     inst->sg_index_tail, kfifo_len(&inst->tx_fifo));
+			     inst->sg_index_tail);
 	spin_unlock_irqrestore(&inst->dma_lock, flags);
 
 	inst->writeable = true;
@@ -790,8 +766,8 @@ void smi_transfer_stop(struct bcm2835_smi_dev_instance *inst)
 	dev_info(inst->dev, "transfer stop, terminating dma %u %u", (inst->address_changed) ,errors);
 	print_smil_registers_ext(inst,"transfer stop 0");
 
-    dev_info(inst->dev, "transfer stop: missed=%u fifo_len=%u\n",
-         inst->counter_missed, kfifo_len(&inst->tx_fifo));
+    dev_info(inst->dev, "transfer stop: missed=%u\n",
+         inst->counter_missed);
 	/* first cut off every re-arm source, so the DONE interrupt cannot start a
 	 * transfer that is on its way out */
 	WRITE_ONCE(inst->rearm_allowed, false);
@@ -892,19 +868,6 @@ static long smi_stream_ioctl(struct file *file, unsigned int cmd, unsigned long 
 		break;
 	}
         //-------------------------------
-	case SMI_STREAM_IOC_SET_FIFO_MULT:
-	{
-        int temp = (int)arg;
-        if (temp > 20 || temp < 2)
-        {
-            dev_err(inst->dev, "Parameter error: 2<fifo_mtu_multiplier<20, got %d", temp);
-            return -EINVAL;
-        }
-        dev_info(inst->dev, "Setting FIFO size multiplier to %d", temp);
-        fifo_mtu_multiplier = temp;
-		break;
-	}
-    //-------------------------------
 	case SMI_STREAM_IOC_SET_ADDR_DIR_OFFSET:
 	{
         int temp = (int)arg;
@@ -932,16 +895,6 @@ static long smi_stream_ioctl(struct file *file, unsigned int cmd, unsigned long 
 	}
     
     //-------------------------------
-	case SMI_STREAM_IOC_GET_FIFO_MULT:
-	{
-		dev_dbg(inst->dev, "Reading FIFO size multiplier of %d", fifo_mtu_multiplier);
-		if (copy_to_user((void *)arg, &fifo_mtu_multiplier, sizeof(fifo_mtu_multiplier)))
-		{
-			dev_err(inst->dev, "fifo_mtu_multiplier copy failed.");
-		}
-		break;
-	}
-    //-------------------------------
 	case SMI_STREAM_IOC_GET_ADDR_DIR_OFFSET:
 	{
         dev_dbg(inst->dev, "Reading address direction indication offset of %d", addr_dir_offset);
@@ -964,17 +917,10 @@ static long smi_stream_ioctl(struct file *file, unsigned int cmd, unsigned long 
     //-------------------------------
     case SMI_STREAM_IOC_FLUSH_FIFO:
     {
-        // same semantics as read(fd, NULL, 0): drop pending samples
-        mutex_lock(&inst->read_lock);
-        kfifo_reset_out(&inst->rx_fifo);
-        mutex_unlock(&inst->read_lock);
-        inst->invalidate_rx_buffers = 1;
-        if (smi_stream_tx_can_flush(inst))
-        {
-            kfifo_reset_out(&inst->tx_fifo);
-            inst->invalidate_tx_buffers = 1;
-        }
-		break;
+        // the kfifos are gone: the pending samples live in the sg bounce ring,
+        // and the ring is drained/rewound by transfer start/stop. Nothing to
+        // do here, kept as a no-op for ABI compatibility.
+        break;
 	}
     //-------------------------------
 	default:
@@ -1029,9 +975,6 @@ static int smi_stream_release(struct inode *inode, struct file *file)
 
 	// the owning process is gone: drop any samples left queued for tx
 	// so a future run does not emit them
-	mutex_lock(&inst->write_lock);
-	kfifo_reset_out(&inst->tx_fifo);
-	mutex_unlock(&inst->write_lock);
 	inst->invalidate_tx_buffers = 1;
 
     	inst->address_changed = 0;
@@ -1254,43 +1197,6 @@ static const struct file_operations smi_stream_fops =
 
 
 
-static int smi_stream_init_buffers(struct bcm2835_smi_dev_instance *inst)
-{
-	
-	// create the data fifo ( N x dma_bounce size )
-	// we want this fifo to be deep enough to allow the application react without
-	// loosing stream elements
-	
-	inst->rx_fifo_buffer = vmalloc(fifo_mtu_multiplier * DMA_BOUNCE_BUFFER_SIZE);
-	if (!inst->rx_fifo_buffer)
-	{
-		printk(KERN_ERR DRIVER_NAME": error rx_fifo_buffer vmallok failed\n");
-		return -ENOMEM;
-	}
-	
-	inst->tx_fifo_buffer = vmalloc(fifo_mtu_multiplier * DMA_BOUNCE_BUFFER_SIZE);
-    if (!inst->tx_fifo_buffer)
-	{
-		printk(KERN_ERR DRIVER_NAME": error tx_fifo_buffer vmallok failed\n");
-        vfree(inst->rx_fifo_buffer);
-		return -ENOMEM;
-	}
-
-	kfifo_init(&inst->rx_fifo, inst->rx_fifo_buffer, fifo_mtu_multiplier * DMA_BOUNCE_BUFFER_SIZE);
-	kfifo_init(&inst->tx_fifo, inst->tx_fifo_buffer, fifo_mtu_multiplier * DMA_BOUNCE_BUFFER_SIZE);
-
-	return 0;
-}
-
-static void smi_stream_clear_buffers(struct bcm2835_smi_dev_instance *inst)
-{
-	if (inst->rx_fifo_buffer) vfree(inst->rx_fifo_buffer);
-	if (inst->tx_fifo_buffer) vfree(inst->tx_fifo_buffer);
-
-	inst->rx_fifo_buffer = NULL;
-    	inst->tx_fifo_buffer = NULL;
-}
-
 static int smi_stream_dev_probe(struct platform_device *pdev)
 {
 	int err;
@@ -1299,18 +1205,11 @@ static int smi_stream_dev_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	struct device_node *smi_node;
 
-	printk(KERN_INFO DRIVER_NAME": smi_stream_dev_probe (fifo_mtu_multiplier=%d, addr_dir_offset=%d, addr_ch_offset=%d)\n",
-                                    fifo_mtu_multiplier,
+	printk(KERN_INFO DRIVER_NAME": smi_stream_dev_probe (addr_dir_offset=%d, addr_ch_offset=%d)\n",
                                     addr_dir_offset,
                                     addr_ch_offset);
     
     // Check parameters
-    if (fifo_mtu_multiplier > 32 || fifo_mtu_multiplier < 2)
-    {
-        dev_err(dev, "Parameter error: 2<fifo_mtu_multiplier<33");
-		return -EINVAL;
-    }
-    
     if (addr_dir_offset > 4 || addr_dir_offset < -1)
     {
         dev_err(dev, "Parameter error: 0<=addr_dir_offset<=4 or (-1 - unused)");
@@ -1406,10 +1305,6 @@ static int smi_stream_dev_probe(struct platform_device *pdev)
 		goto err_clear_all;
 	}
 
-	err = smi_stream_init_buffers(inst);
-	if(err)
-		goto err_clear_all;
-
 	spin_lock_init(&inst->rearm_lock);
 	inst->rearm_allowed = false;
 
@@ -1472,8 +1367,6 @@ static int smi_stream_dev_remove(struct platform_device *pdev)
 		
 	WRITE_ONCE(inst->rearm_allowed, false);
 	smi_done_irq_disable(inst);
-	
-	smi_stream_clear_buffers(inst);
 	
 	device_destroy(inst->smi_stream_class, inst->smi_stream_devid);
 	class_destroy(inst->smi_stream_class);

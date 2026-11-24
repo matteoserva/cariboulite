@@ -83,8 +83,9 @@ MODULE_PARM_DESC(fifo_mtu_multiplier, "the number of MTUs (N*MTU_SIZE) to alloca
 MODULE_PARM_DESC(addr_dir_offset, "GPIO_SA[4:0] offset of the channel direction (default cariboulite 2), valid: [0..4] or (-1) if unused");
 MODULE_PARM_DESC(addr_ch_offset, "GPIO_SA[4:0] offset of the channel select (default cariboulite 3), valid: [0..4] or (-1) if unused");
 
-#define SMI_SG_BUF_COUNT 2
-#define SMI_SG_CHUNK_SIZE (DMA_BOUNCE_BUFFER_SIZE / 4)
+#define SMI_SG_BUF_COUNT 3
+#define SMI_SG_USER_COUNT 2
+#define SMI_SG_CHUNK_SIZE (DMA_BOUNCE_BUFFER_SIZE)
 
 struct smi_sg_buf {
 	struct bcm2835_smi_dev_instance *inst;

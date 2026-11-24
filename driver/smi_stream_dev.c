@@ -553,6 +553,7 @@ static void stream_smi_write_dma_callback(void *param)
 	struct bcm2835_smi_dev_instance *inst = buf->inst;
 	struct bcm2835_smi_instance *smi_inst = inst->smi_inst;
 	unsigned long flags;
+	uint32_t available_for_submit;
 
 	spin_lock_irqsave(&inst->dma_lock, flags);
 	if (!inst->dma_active) {
@@ -567,7 +568,7 @@ static void stream_smi_write_dma_callback(void *param)
 		inst->sg_index_tail++;
 	}
 
-	uint32_t available_for_submit = inst->sg_index_head - inst->sg_index_body;
+	available_for_submit = inst->sg_index_head - inst->sg_index_body;
 	if (( available_for_submit > 0) &&  (stream_smi_submit_sg_buf(inst, inst->sg_index_body % SMI_SG_DATA_COUNT) == 0)) {
 		inst->sg_index_body++;
 	} else if (stream_smi_submit_sg_buf(inst, SMI_SG_ZERO_IDX) == 0) {
@@ -1001,6 +1002,7 @@ static ssize_t smi_stream_read_file_fifo(struct file *file, char __user *buf, si
 	struct smi_sg_buf *slot;
 	uint8_t *buffer_pos;
 	uint32_t tail_seen;
+	uint32_t available_slots;
 	unsigned int off, take, filled;
 	int rc;
 
@@ -1018,7 +1020,7 @@ static ssize_t smi_stream_read_file_fifo(struct file *file, char __user *buf, si
 	if (mutex_lock_interruptible(&inst->read_lock))
 		return -EINTR;
 
-	uint32_t available_slots = (READ_ONCE(inst->sg_index_body) - READ_ONCE(inst->sg_index_tail));
+	available_slots = READ_ONCE(inst->sg_index_body) - READ_ONCE(inst->sg_index_tail);
 	if (!available_slots) {
 		if (file->f_flags & O_NONBLOCK) {
 			mutex_unlock(&inst->read_lock);

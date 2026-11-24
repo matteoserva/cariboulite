@@ -92,6 +92,8 @@ MODULE_PARM_DESC(addr_ch_offset, "GPIO_SA[4:0] offset of the channel select (def
 #define SMI_SG_BUF_COUNT  (SMI_SG_DATA_COUNT + 1)
 #define SMI_SG_ZERO_IDX   SMI_SG_DATA_COUNT
 
+#define SMI_SG_INFLIGHT   2
+
 /* map a slot index to the bounce buffer half that backs it */
 #define SMI_SG_BOUNCE_IDX(i) ((i) / SMI_SG_BUFFERS_PER_BOUNCE_BUFFER)
 #define SMI_SG_BOUNCE_OFF(i) (((i) % SMI_SG_BUFFERS_PER_BOUNCE_BUFFER) * SMI_SG_CHUNK_SIZE)
@@ -658,6 +660,7 @@ static int stream_smi_dma_init_sg(struct bcm2835_smi_dev_instance *inst,
 	int ret = 0;
 
 	BUILD_BUG_ON(DMA_BOUNCE_BUFFER_COUNT * SMI_SG_BUFFERS_PER_BOUNCE_BUFFER < SMI_SG_BUF_COUNT);
+	BUILD_BUG_ON(SMI_SG_INFLIGHT > SMI_SG_DATA_COUNT - 1);
 	
 	memset((uint8_t *)smi_inst->bounce.buffer[SMI_SG_BOUNCE_IDX(SMI_SG_ZERO_IDX)] +
 	       SMI_SG_BOUNCE_OFF(SMI_SG_ZERO_IDX), 0, SMI_SG_CHUNK_SIZE);
@@ -685,13 +688,13 @@ static int stream_smi_dma_init_sg(struct bcm2835_smi_dev_instance *inst,
 	if (dir == DMA_MEM_TO_DEV) {
 		/* sg_index_head == sg_index_body, so the callbacks keep sending
 		 * zeros until the producer fills a buffer */
-		for (i = 0; i < SMI_SG_DATA_COUNT; i++) {
+		for (i = 0; i < SMI_SG_INFLIGHT; i++) {
 			ret = stream_smi_submit_sg_buf(inst, SMI_SG_ZERO_IDX);
 			if (ret)
 				break;
 		}
 	} else {
-		for (i = 0; i < SMI_SG_DATA_COUNT - 1; i++) {
+		for (i = 0; i < SMI_SG_INFLIGHT; i++) {
 			ret = stream_smi_submit_sg_buf(inst, i);
 			if (ret)
 				break;

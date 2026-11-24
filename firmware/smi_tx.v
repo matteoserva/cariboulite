@@ -28,7 +28,7 @@ module smi_tx
 
     wire soe_and_reset;
     assign soe_and_reset = i_rst_b & i_smi_soe_se;
-    assign o_smi_read_req = (!i_rx_fifo_empty);
+    assign o_smi_read_req = (!i_rx_fifo_empty) || (int_cnt_rx[1:0] == 2'b10);
     assign o_rx_fifo_pull = (r_fifo_pull_1 ^ r_fifo_pull) ;
 
     reg [31:0]       r_rx_fifo_pulled_data;

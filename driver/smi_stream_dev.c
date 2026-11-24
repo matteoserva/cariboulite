@@ -92,6 +92,8 @@
 #define SMI_SG_BOUNCE_IDX(i) ((i) / SMI_SG_BUFFERS_PER_BOUNCE_BUFFER)
 #define SMI_SG_BOUNCE_OFF(i) (((i) % SMI_SG_BUFFERS_PER_BOUNCE_BUFFER) * SMI_SG_CHUNK_SIZE)
 
+#define SCRATCH_BUFFER_ALIGNMENT 8
+
 struct smi_sg_buf {
 	struct bcm2835_smi_dev_instance *inst;
 	unsigned int index;
@@ -142,6 +144,8 @@ struct bcm2835_smi_dev_instance
 	uint32_t counter_missed;
 	bool readable;
 	bool writeable;
+
+	uint8_t *scratch;
 };
 
 
@@ -493,6 +497,11 @@ static void smi_transform_rx(uint8_t *buf, size_t len)
 
 	for (i = 0; i < n; i++)
 		w[i] &= SMI_SAMPLE_MASK;
+}
+
+static void smi_scratch_free(void *ptr)
+{
+	kvfree(ptr);
 }
 
 static bool smi_samples_rx_valid_format(uint8_t *buf, size_t len)
@@ -1016,7 +1025,6 @@ static ssize_t smi_stream_read_file_fifo(struct file *file, char __user *buf, si
 	uint32_t available_slots;
 	unsigned int off, take, filled;
 	int rc;
-	bool samples_valid = false;
 
 	if (buf == NULL)
 	{
@@ -1061,7 +1069,7 @@ static ssize_t smi_stream_read_file_fifo(struct file *file, char __user *buf, si
 	off = SMI_SG_CHUNK_SIZE - filled;
 	take = min_t(unsigned int, count, filled);
 	
-	take = (take /4) * 4; //take a multiple of 4;
+	take = (take / SCRATCH_BUFFER_ALIGNMENT ) * SCRATCH_BUFFER_ALIGNMENT;
 	
 	buffer_pos = (uint8_t *)slot->buffer;
 
@@ -1073,13 +1081,11 @@ static ssize_t smi_stream_read_file_fifo(struct file *file, char __user *buf, si
 		mutex_unlock(&inst->read_lock);
 		return -EIO;
 	}
-	
-	{
-		smp_rmb(); 
-		samples_valid = smi_samples_rx_valid_format(buffer_pos + off, take);
-	}
-	
-	if(!samples_valid)
+
+	smp_rmb();
+	memcpy(inst->scratch, buffer_pos + off, take);
+
+	if (!smi_samples_rx_valid_format(inst->scratch, take))
 	{
 		dev_warn_ratelimited(inst->dev, 	"rx framing check failed on %u bytes, buffer dropped", take);
 		WRITE_ONCE(slot->filled_bytes, 0);
@@ -1087,21 +1093,20 @@ static ssize_t smi_stream_read_file_fifo(struct file *file, char __user *buf, si
 		mutex_unlock(&inst->read_lock);
 		return -EFAULT;
 	}
-	smi_transform_rx(buffer_pos + off, take);
-	rc = copy_to_user(buf, buffer_pos + off, take) ? -EFAULT : 0;
+	smi_transform_rx(inst->scratch, take);
+	rc = copy_to_user(buf, inst->scratch, take) ? -EFAULT : 0;
 
-	/* commit the consumption whether the copy failed or not: the slice was
-	 * stripped in place by smi_transform_rx, so the bytes it covers can never
-	 * pass the check again and must not survive as readable data */
+	if (rc) {
+		mutex_unlock(&inst->read_lock);
+		return rc;
+	}
+
 	filled -= take;
 	WRITE_ONCE(slot->filled_bytes, filled);
 	if (!filled)
 		WRITE_ONCE(inst->sg_index_tail, tail_seen + 1);
 
 	mutex_unlock(&inst->read_lock);
-
-	if (rc)
-		return rc;
 
 	return take;
 }
@@ -1152,6 +1157,8 @@ static ssize_t smi_stream_write_file(struct file *filp, const char __user *user_
 	off = READ_ONCE(slot->filled_bytes);
 	room = SMI_SG_CHUNK_SIZE - off;
 	take = min_t(unsigned int, count, room);
+
+	take = (take / SCRATCH_BUFFER_ALIGNMENT) * SCRATCH_BUFFER_ALIGNMENT;
 	buffer_pos = (uint8_t *)slot->buffer;
 
 	if (!take) {
@@ -1162,17 +1169,19 @@ static ssize_t smi_stream_write_file(struct file *filp, const char __user *user_
 		mutex_unlock(&inst->write_lock);
 		return -EIO;
 	}
-	if (copy_from_user(buffer_pos + off, user_ptr, take)) {
+
+	if (copy_from_user(inst->scratch, user_ptr, take)) {
 		mutex_unlock(&inst->write_lock);
 		return -EFAULT;
 	}
+	smi_transform_tx(inst->scratch, take);
+	memcpy(buffer_pos + off, inst->scratch, take);
 
-	
 	if (READ_ONCE(inst->sg_index_head) == head_seen) {
 		off += take;
 		WRITE_ONCE(slot->filled_bytes, off);
 		if (off >= SMI_SG_CHUNK_SIZE) {
-			smi_transform_tx(buffer_pos, SMI_SG_CHUNK_SIZE);
+			/* data is already transformed; publish the chunk */
 			dma_wmb();
 			WRITE_ONCE(inst->sg_index_head, head_seen + 1);
 		}
@@ -1282,6 +1291,14 @@ static int smi_stream_dev_probe(struct platform_device *pdev)
 	//smi_stream_print_smi_inst(inst->smi_inst);
 
 	inst->dev = dev;
+
+	/* cached scratch bridging the uncached bounce buffers (see struct). */
+	inst->scratch = kvmalloc(SMI_SG_CHUNK_SIZE, GFP_KERNEL);
+	if (!inst->scratch)
+		return -ENOMEM;
+	err = devm_add_action_or_reset(dev, smi_scratch_free, inst->scratch);
+	if (err)
+		return err;
 
 	/* Create character device entries */
 	err = alloc_chrdev_region(&inst->smi_stream_devid, DEVICE_MINOR, 1, DEVICE_NAME);

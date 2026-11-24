@@ -138,6 +138,6 @@ module sync_fifo_fwft #(
 		end
 	end
 
-	reg [(DATA_WIDTH)-1:0] mem_iq[(1<<(ADDR_WIDTH))-1:0];
+	(* no_rw_check *) reg [(DATA_WIDTH)-1:0] mem_iq[(1<<(ADDR_WIDTH))-1:0];
 
 endmodule

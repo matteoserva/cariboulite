@@ -361,17 +361,19 @@ static int smi_disable_sync(struct bcm2835_smi_dev_instance *inst )
 static void smi_refresh_dma_command(struct bcm2835_smi_dev_instance *inst, int num_transfers)
 {
 	int smics_temp;
+	int wait = 32;
 	struct bcm2835_smi_instance *smi_inst = inst->smi_inst;
-	//print_smil_registers_ext("refresh 1");
-	write_smi_reg(smi_inst, SMI_TRANSFER_MULTIPLIER*num_transfers, SMIL); //to avoid stopping and restarting
-	//print_smil_registers_ext("refresh 2");
-	// Start the transaction, and keep the DONE interrupt enabled so that the next
-	// expiry interrupts us instead of us having to notice it by polling.
+
 	smics_temp = read_smi_reg(smi_inst, SMICS);
-	smics_temp |= SMICS_START | SMICS_INTD;
-	//smics_temp &= ~(SMICS_PVMODE);
-	write_smi_reg(smi_inst, smics_temp & 0xffff, SMICS);
-	//print_smil_registers_ext("refresh 3");
+	write_smi_reg(smi_inst, smics_temp & ~(SMICS_ENABLE | SMICS_START), SMICS);
+	while ((read_smi_reg(smi_inst, SMICS) & SMICS_ENABLE) && wait > 0)
+		wait--;
+
+	write_smi_reg(smi_inst, SMI_TRANSFER_MULTIPLIER*num_transfers, SMIL);
+
+	write_smi_reg(smi_inst,
+		      (smics_temp | SMICS_ENABLE | SMICS_START | SMICS_INTD |
+		       SMICS_DONE | SMICS_SETERR) & 0xffff, SMICS);
 }
 
 static irqreturn_t smi_done_irq_handler(int irq, void *dev_id)
@@ -432,12 +434,11 @@ static int smi_init_programmed_transfer(struct bcm2835_smi_dev_instance *inst, e
 	dev_info(inst->dev, "smi_init_programmed_read");
 	print_smil_registers_ext(inst,"init 1");
 	
-	write_smi_reg(inst->smi_inst, 0, SMIL);
-	print_smil_registers_ext(inst,"init 2");
 	smics_temp = read_smi_reg(smi_inst, SMICS);
-	/* Program the transfer count: */
 	write_smi_reg(smi_inst, num_transfers, SMIL);
-	print_smil_registers_ext(inst,"init 3");
+	write_smi_reg(smi_inst, read_smi_reg(smi_inst, SMICS) | SMICS_SETERR, SMICS);
+	smics_temp |= SMICS_SETERR;
+	print_smil_registers_ext(inst,"init 2");
 	/* re-enable and start: */
 	smics_temp |= SMICS_CLEAR;
 	smics_temp |= SMICS_ENABLE;
@@ -447,7 +448,7 @@ static int smi_init_programmed_transfer(struct bcm2835_smi_dev_instance *inst, e
 	}
 	
 	write_smi_reg(smi_inst, smics_temp, SMICS);
-print_smil_registers_ext(inst,"init 4");
+print_smil_registers_ext(inst,"init 3");
 	
 
 	/* IO barrier - to be sure that the last request have
@@ -465,7 +466,7 @@ print_smil_registers_ext(inst,"init 4");
 
 	// Clear the FIFO (reset it to zero contents)
 	write_smi_reg(smi_inst, smics_temp, SMICS);
-	print_smil_registers_ext(inst,"init 5");
+	print_smil_registers_ext(inst,"init 4");
 	return 0;
 }
 
@@ -679,13 +680,14 @@ int smi_transfer_start(struct bcm2835_smi_dev_instance *inst, enum dma_transfer_
 	/* no re-arm source may touch the peripheral while it is being set up */
 	WRITE_ONCE(inst->rearm_allowed, false);
 	smi_done_irq_disable(inst);
+	/* the state the previous session left behind, before anything is touched */
+	print_smil_registers_ext(inst,"start entry");
 
 	/* Disable the peripheral: */
 	if(smi_disable_sync(inst))
 	{
 			return -1;
 	}
-	write_smi_reg(inst->smi_inst, 0, SMIL);
 	
 	// start from a clean bounce buffer (no stale samples from a previous run)
 	smi_clear_bounce_buffer(inst);

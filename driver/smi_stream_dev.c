@@ -87,6 +87,9 @@ MODULE_PARM_DESC(addr_ch_offset, "GPIO_SA[4:0] offset of the channel select (def
 #define SMI_SG_USER_COUNT 2
 #define SMI_SG_CHUNK_SIZE (DMA_BOUNCE_BUFFER_SIZE)
 
+#define SMI_SG_DATA_COUNT 2
+#define SMI_SG_ZERO_IDX   SMI_SG_DATA_COUNT
+
 struct smi_sg_buf {
 	struct bcm2835_smi_dev_instance *inst;
 	unsigned int index; /* 0 or 1 */
@@ -513,29 +516,56 @@ static void stream_smi_read_dma_callback(void *param)
 	struct smi_sg_buf *buf = param;
 	struct bcm2835_smi_dev_instance *inst = buf->inst;
 	struct bcm2835_smi_instance *smi_inst = inst->smi_inst;
-	uint8_t *buffer_pos = (uint8_t *)smi_inst->bounce.buffer[buf->index];
 	unsigned long flags;
-	
-	if (kfifo_avail(&inst->rx_fifo) >= SMI_SG_CHUNK_SIZE)
-		kfifo_in(&inst->rx_fifo, buffer_pos, SMI_SG_CHUNK_SIZE);
-	else
-		inst->counter_missed++;
-	
-	if(!(inst->current_read_chunk % 100 ))
-		{
-			dev_info(inst->dev,"init programmed read. missed: %u",inst->counter_missed);
-		}
-	inst->current_read_chunk = inst->current_read_chunk + 1;
-	
-	inst->readable = true;
-	wake_up_interruptible(&inst->poll_event);
-	
+	bool data_ready = false;
+
 	spin_lock_irqsave(&inst->dma_lock, flags);
-	if (inst->dma_active) {
-		if (stream_smi_submit_sg_buf(inst, buf->index) == 0)
-			dma_async_issue_pending(smi_inst->dma_chan);
+	if (!inst->dma_active) {
+		spin_unlock_irqrestore(&inst->dma_lock, flags);
+		return;
 	}
+
+	if (buf->index < SMI_SG_DATA_COUNT) {
+		dma_rmb();
+		inst->sg_bufs[inst->sg_index_body % SMI_SG_DATA_COUNT].filled_bytes =
+			SMI_SG_CHUNK_SIZE;
+		inst->sg_index_body++;
+		data_ready = true;
+	}
+
+	uint32_t used_slots = inst->sg_index_head - inst->sg_index_tail;
+	/* re-arm: one slot per period, into the ring while the reader keeps up */
+	if (used_slots < SMI_SG_DATA_COUNT) {
+		unsigned int idx = inst->sg_index_head % SMI_SG_DATA_COUNT;
+
+		if (stream_smi_submit_sg_buf(inst, idx) == 0) {
+			/* the slot is about to be overwritten: no readable data left */
+			inst->sg_bufs[idx].filled_bytes = 0;
+			inst->sg_index_head++;
+		} 
+		else
+		{
+			// TODO: error in dma
+		}
+	} else {
+		/* ring full and nobody reading: capture this period into the dump
+		 * slot, where it is simply never published */
+		stream_smi_submit_sg_buf(inst, SMI_SG_ZERO_IDX);
+		inst->counter_missed++;
+	}
+
+	dma_async_issue_pending(smi_inst->dma_chan);
+
+	if (!(inst->current_read_chunk % 100))
+		dev_info(inst->dev, "rx period %u. missed: %u",
+			 inst->current_read_chunk, inst->counter_missed);
+	inst->current_read_chunk++;
 	spin_unlock_irqrestore(&inst->dma_lock, flags);
+
+	if (data_ready) {
+		inst->readable = true;
+		wake_up_interruptible(&inst->poll_event);
+	}
 }
 
 static void stream_smi_write_dma_callback(void *param)
@@ -543,41 +573,48 @@ static void stream_smi_write_dma_callback(void *param)
 	struct smi_sg_buf *buf = param;
 	struct bcm2835_smi_dev_instance *inst = buf->inst;
 	struct bcm2835_smi_instance *smi_inst = inst->smi_inst;
-	uint8_t *buffer_pos = (uint8_t *)smi_inst->bounce.buffer[buf->index];
 	unsigned long flags;
-	dev_info_ratelimited(inst->dev, "tx cb buf=%u fifo_len=%u\n",
-                     buf->index, kfifo_len(&inst->tx_fifo));
-	if (kfifo_len(&inst->tx_fifo) >= SMI_SG_CHUNK_SIZE) {
-		int num_copied = kfifo_out(&inst->tx_fifo, buffer_pos,
-					   SMI_SG_CHUNK_SIZE);
-		//smi_transform_tx(buffer_pos, num_copied);
-	} else {
-		inst->counter_missed++;
-		memset(buffer_pos, 0, SMI_SG_CHUNK_SIZE);
+
+	spin_lock_irqsave(&inst->dma_lock, flags);
+	if (!inst->dma_active) {
+		spin_unlock_irqrestore(&inst->dma_lock, flags);
+		return;
 	}
-	
-	dma_wmb();
+
+    // ho completato un buffer dati?
+	if (buf->index < SMI_SG_DATA_COUNT)
+		inst->sg_index_tail++;
+
+	uint32_t available_for_submit = inst->sg_index_head - inst->sg_index_body;
+	if (( available_for_submit > 0) &&  (stream_smi_submit_sg_buf(inst, inst->sg_index_body % SMI_SG_DATA_COUNT) == 0)) {
+		inst->sg_index_body++;
+	} else if (stream_smi_submit_sg_buf(inst, SMI_SG_ZERO_IDX) == 0) {
+		inst->counter_missed++;
+	}
+
+	dma_async_issue_pending(smi_inst->dma_chan);
+
+	dev_info_ratelimited(inst->dev,
+			     "tx cb buf=%u h=%u b=%u t=%u fifo=%u\n",
+			     buf->index, inst->sg_index_head, inst->sg_index_body,
+			     inst->sg_index_tail, kfifo_len(&inst->tx_fifo));
+	spin_unlock_irqrestore(&inst->dma_lock, flags);
 
 	inst->writeable = true;
 	wake_up_interruptible(&inst->poll_event);
-
-	/* Re-queue this buffer at the tail of the DMA channel */
-	spin_lock_irqsave(&inst->dma_lock, flags);
-	if (inst->dma_active) {
-		if (stream_smi_submit_sg_buf(inst, buf->index) == 0)
-			dma_async_issue_pending(smi_inst->dma_chan);
-	}
-	spin_unlock_irqrestore(&inst->dma_lock, flags);
-	
 }
 
 static int stream_smi_submit_sg_buf(struct bcm2835_smi_dev_instance *inst,
 				    unsigned int idx)
 {
 	struct bcm2835_smi_instance *smi_inst = inst->smi_inst;
-	struct smi_sg_buf *buf = &inst->sg_bufs[idx];
+	struct smi_sg_buf *buf;
 	struct dma_async_tx_descriptor *desc;
 	dma_cookie_t cookie;
+
+	if (WARN_ON(idx >= SMI_SG_BUF_COUNT))
+		return -EINVAL;
+	buf = &inst->sg_bufs[idx];
 
 	sg_init_table(&buf->sgl, 1);
 	sg_dma_address(&buf->sgl) = smi_inst->bounce.phys[idx];
@@ -613,24 +650,49 @@ static int stream_smi_dma_init_sg(struct bcm2835_smi_dev_instance *inst,
 	unsigned int i;
 	int ret = 0;
 
-	BUILD_BUG_ON(SMI_SG_BUF_COUNT > DMA_BOUNCE_BUFFER_COUNT);
+    // check if we have enough buffer slots
+	BUILD_BUG_ON(DMA_BOUNCE_BUFFER_COUNT < (SMI_SG_DATA_COUNT + 1) );
+	
+	memset(smi_inst->bounce.buffer[SMI_SG_ZERO_IDX], 0, DMA_BOUNCE_BUFFER_SIZE);
 
 	spin_lock_irqsave(&inst->dma_lock, flags);
 	inst->dma_dir = dir;
 	inst->dma_callback = callback;
-	inst->dma_active = true;
+	inst->sg_index_head = 0;
+	inst->sg_index_body = 0;
+	inst->sg_index_tail = 0;
 
 	for (i = 0; i < SMI_SG_BUF_COUNT; i++) {
 		inst->sg_bufs[i].inst = inst;
 		inst->sg_bufs[i].index = i;
+		/* no stale partial fills across sessions */
+		inst->sg_bufs[i].filled_bytes = 0;
+	}
 
-		ret = stream_smi_submit_sg_buf(inst, i);
-		if (ret) {
-			inst->dma_active = false;
-			spin_unlock_irqrestore(&inst->dma_lock, flags);
-			dmaengine_terminate_sync(smi_inst->dma_chan);
-			return ret;
+	inst->dma_active = true;
+
+	if (dir == DMA_MEM_TO_DEV) {
+		/* sg_index_head == sg_index_body, so the callbacks keep sending
+		 * zeros until the producer fills a buffer */
+		for (i = 0; i < SMI_SG_DATA_COUNT; i++) {
+			ret = stream_smi_submit_sg_buf(inst, SMI_SG_ZERO_IDX);
+			if (ret)
+				break;
 		}
+	} else {
+		for (i = 0; i < SMI_SG_DATA_COUNT; i++) {
+			ret = stream_smi_submit_sg_buf(inst, i);
+			if (ret)
+				break;
+			inst->sg_index_head++;
+		}
+	}
+
+	if (ret) {
+		inst->dma_active = false;
+		spin_unlock_irqrestore(&inst->dma_lock, flags);
+		dmaengine_terminate_sync(smi_inst->dma_chan);
+		return ret;
 	}
 
 	dma_async_issue_pending(smi_inst->dma_chan);

@@ -1189,22 +1189,27 @@ static ssize_t smi_stream_write_file(struct file *filp, const char __user *user_
 static unsigned int smi_stream_poll(struct file *filp, struct poll_table_struct *wait)
 {
 	__poll_t mask = 0;
-    struct bcm2835_smi_dev_instance *inst = filp->private_data;    
-    
-    poll_wait(filp, &inst->poll_event, wait);
+	struct bcm2835_smi_dev_instance *inst = filp->private_data;
 
-    if (!kfifo_is_empty(&inst->rx_fifo))
-    {
-        //dev_info(inst->dev, "poll_wait result => readable=%d", inst->readable);
-		inst->readable = false;
-		mask |= ( POLLIN | POLLRDNORM );
-	}
-	
-	if (!kfifo_is_full(&inst->tx_fifo))
-	{
-        //dev_info(inst->dev, "poll_wait result => writeable=%d", inst->writeable);
-		inst->writeable = false;
-		mask |= ( POLLOUT | POLLWRNORM );
+	poll_wait(filp, &inst->poll_event, wait);
+
+	if (!READ_ONCE(inst->dma_active))
+		return 0;
+
+	if (READ_ONCE(inst->dma_dir) == DMA_DEV_TO_MEM) {
+		/* rx: at least one buffer has been captured and not read yet */
+		if (smi_stream_rx_data_ready(inst)) {
+			inst->readable = false;
+			mask |= POLLIN | POLLRDNORM;
+		}
+	} else {
+		/* tx: room for one more buffer in the ring, not for the whole
+		 * count the caller may be about to push: write() can still come
+		 * back with a short transfer */
+		if (smi_stream_tx_room(inst)) {
+			inst->writeable = false;
+			mask |= POLLOUT | POLLWRNORM;
+		}
 	}
 
 	return mask;

@@ -34,7 +34,7 @@ module sync_fifo_fwft #(
 	input wire 			            rd_en_i,
 	output reg [DATA_WIDTH-1:0]	rd_data_o,
 
-	output reg 						full_o,
+	output wire 						full_o,
 	output reg						almost_full_o,
 	output reg 						empty_o
 );
@@ -93,15 +93,7 @@ module sync_fifo_fwft #(
 		end
 	end
 
-	// all three flags are the registered occupancy, so they agree with each other
-	// and with the pointers by construction
-	always @(posedge clk) begin
-		if (reset_n == 1'b0) begin
-			full_o <= 0;
-		end else begin
-			full_o <= used_next[ADDR_WIDTH];
-		end
-	end
+	assign full_o = used[ADDR_WIDTH];
 
 	always @(posedge clk) begin
 		if (reset_n == 1'b0) begin

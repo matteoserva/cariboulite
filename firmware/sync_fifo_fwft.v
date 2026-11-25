@@ -55,17 +55,17 @@ module sync_fifo_fwft #(
 	// to close one slot early and needs no gray code to be meaningful.
 	reg [ADDR_WIDTH:0]		used;
 
-
-	/*
-	 * The two strobes are only honoured while the queue can take them, so a
-	 * caller that leaves one asserted across a flag change (the contract allows
-	 * both cases) cannot move a pointer into a slot it does not own.
-	 */
 	wire w_wr = wr_en_i & ~full_o;
 	wire w_rd = rd_en_i & ~empty_o;
 
-	wire [ADDR_WIDTH:0]   used_next = used + (w_wr ? 1'b1 : 1'b0)
-	                                        - (w_rd ? 1'b1 : 1'b0);
+	reg [ADDR_WIDTH:0]    used_next;
+	always @(*) begin
+		case ({w_wr, w_rd})
+			2'b10:   used_next = used + 1'b1;
+			2'b01:   used_next = used - 1'b1;
+			default: used_next = used;
+		endcase
+	end
 
 	always @(posedge clk) begin
 		if (reset_n == 1'b0) begin

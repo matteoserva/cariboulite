@@ -92,7 +92,7 @@
 #define SMI_SG_BOUNCE_IDX(i) ((i) / SMI_SG_BUFFERS_PER_BOUNCE_BUFFER)
 #define SMI_SG_BOUNCE_OFF(i) (((i) % SMI_SG_BUFFERS_PER_BOUNCE_BUFFER) * SMI_SG_CHUNK_SIZE)
 
-#define SCRATCH_BUFFER_ALIGNMENT 8
+#define SCRATCH_BUFFER_ALIGNMENT 4
 
 struct smi_sg_buf {
 	struct bcm2835_smi_dev_instance *inst;

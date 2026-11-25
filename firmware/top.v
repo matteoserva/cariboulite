@@ -497,7 +497,7 @@ module top (
   wire w_tx_bridge_pull;
   wire [25:0] w_tx_bridge_data;
   wire [25:0] w_tx_bridge_wr_data;
-  wire w_tx_bridge_wr = ~w_tx_fifo_empty & ~w_tx_bridge_full;
+  wire w_tx_bridge_wr = ~w_tx_bridge_full;
 
   cdc_bridge #(
       .DATA_WIDTH(26)

@@ -11,6 +11,10 @@
  * given as argument (default) or from an internally generated test
  * pattern (-t 1: continuous wave, -t 2: NBFM with a stepping tone).
  * Test patterns need no input file at all.
+ *
+ * Like rx_test, every human-readable byte (zf_log, the configuration
+ * banner and the periodic statistics line) goes to stderr, so stdin can
+ * stay a clean sample stream.
  */
 
 #ifndef ZF_LOG_LEVEL
@@ -36,15 +40,27 @@
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>
+#include <time.h>
 
 //=======================================================================
 // INTERNAL VARIABLES AND DEFINITIONS
 
+/* the pattern generators and the input file all feed int16_t samples, so
+ * the full-scale reference of a sample value is 32768 counts. */
+#define TX_FULL_SCALE       (32768.0)
+
 static int signal_shown = 0;
 CARIBOULITE_CONFIG_STATIC_DEFAULT(cariboulite_sys);
 
-/* defined in cariboulite_radio.c but not exposed in the public headers */
-void cariboulite_radio_debug(cariboulite_radio_state_st* radio);
+// Running statistics of a sample window
+typedef struct
+{
+    size_t samples;
+    size_t zeros;             // I == Q == 0
+    double sum_i, sum_q;      // for the DC offset
+    double sum_sq;            // for the RMS
+    long peak;                // largest |I| / |Q| seen
+} stats_st;
 
 // Program state structure
 typedef struct
@@ -53,6 +69,7 @@ typedef struct
     char *filename;
     int tx_channel;
     int test_pattern;
+    int quiet;
     double frequency;
     float rate;
     int gain;
@@ -64,9 +81,21 @@ typedef struct
     int program_running;
     int sys_type;
     size_t native_write_len;
+    float act_rate;                       // modem TX sample rate readback [SPS]
     cariboulite_sample_complex_int16* buffer;
     cariboulite_radio_state_st *radio;
     FILE *file;
+
+    // Counters
+    stats_st total;
+    stats_st window;
+    size_t blocks;
+    size_t timeouts;
+    size_t consecutive_timeouts;
+    size_t short_blocks;
+    size_t total_samples;
+    int64_t start_ms;
+    int64_t window_ms;
 } prog_state_st;
 
 static prog_state_st state = {0};
@@ -105,16 +134,26 @@ static void sighandler(void* context,
 }
 
 //=================================================
+static int64_t now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t) ts.tv_sec * 1000 + (int64_t) ts.tv_nsec / 1000000;
+}
+
+//=================================================
 static void init_program_state(void)
 {
     state.filename = NULL;
     state.tx_channel = 0;       // low freq channel
+    state.test_pattern = 0;
+    state.quiet = 0;
     state.frequency = 915e6;
     state.gain = 0;
     state.ppm_error = 0;
     state.samples_to_write = 0; // infinite
     state.rate = 4000000;
-    state.test_pattern = 0;
+    state.act_rate = 4000000;
 
     // state
     state.sample_infinite = 1;
@@ -136,6 +175,7 @@ static void usage(void)
 		"\t[-r sample rate (default: 4000000)]\n"
 		"\t[-g tx power [dBm] (default: 0; S1G clamped to -14..14, HiF to -12..14)]\n"
 		"\t[-p ppm_error (default: 0)]\n"
+		"\t[-q quiet - no periodic statistics on stderr]\n"
 		"\t[-n number of samples to write (default: 0, stop at end of input)]\n"
 		"\t[-t test pattern to transmit (default: 0 = from input file)]:\n"
 		"\t   1: continuous wave (hardware CW output)\n"
@@ -150,6 +190,14 @@ static void usage(void)
 		"\t\ttx_test -c 1 -f 433125000 -t 1\n"
 		"\t4. NBFM test signal\n"
 		"\t\ttx_test -c 1 -f 433125000 -t 2\n\n"
+		"Statistics are printed once per second to stderr, mirroring rx_test:\n"
+		"\t[TX] ch 1 |  3.99 MSPS ( 100%% of 4.00) | sent 4000000 | rms  -21.4 dBFS |\n"
+		"\tpeak 22480 | dc    +3.1/   -1.8 | power   0 dBm | state 4, irq 20 (ready 1,\n"
+		"\ttrx_err 0, iq_sync ok), pll locked, fpga err 08 | short blocks 0, timeouts 0\n"
+		"MSPS is the rate the driver actually accepted; 'of' compares it with the\n"
+		"modem's own TX sample rate (under 90%%: the input cannot keep up and the TX\n"
+		"fifo starves, over 100%% in the first window: the driver fifo is filling up).\n"
+		"'sent' is the running total of samples handed to the driver.\n\n"
 		"The FPGA must already be programmed - use flash_fpga if needed.\n");
 	exit(1);
 }
@@ -266,7 +314,7 @@ static int check_inputs(void)
 int analyze_arguments(int argc, char *argv[])
 {
     int opt;
-    while ((opt = getopt(argc, argv, "c:f:t:p:g:n:r:")) != -1) {
+    while ((opt = getopt(argc, argv, "c:f:t:p:g:n:r:q")) != -1) {
 		switch (opt) {
 		case 'c':
 			state.tx_channel = (int)atoi(optarg);
@@ -287,8 +335,11 @@ int analyze_arguments(int argc, char *argv[])
 			state.ppm_error = atof(optarg);
 			break;
 		case 'n':
-			state.samples_to_write = atoi(optarg);
+			state.samples_to_write = (size_t) strtoull(optarg, NULL, 0);
 			state.sample_infinite = state.samples_to_write > 0 ? 0 : 1;
+			break;
+		case 'q':
+			state.quiet = 1;
 			break;
 		default:
 			usage();
@@ -312,7 +363,7 @@ int analyze_arguments(int argc, char *argv[])
     }
     if (argc > optind) state.filename = argv[optind];
 
-    printf("TX channel: %d, frequency: %.1f Hz, rate: %.0f, tx power: %d dBm, samples: %s, source: %s\n",
+    fprintf(stderr, "TX channel: %d, frequency: %.1f Hz, rate: %.0f, tx power: %d dBm, samples: %s, source: %s\n",
             state.tx_channel, state.frequency, state.rate, state.gain,
             state.sample_infinite ? "unlimited" : "limited",
             state.test_pattern == 0 ? state.filename :
@@ -323,10 +374,181 @@ int analyze_arguments(int argc, char *argv[])
 //=================================================
 void release_system(void)
 {
-    cariboulite_radio_activate_channel(state.radio, cariboulite_channel_dir_tx, false);
+    if (state.radio)
+        cariboulite_radio_activate_channel(state.radio, cariboulite_channel_dir_tx, false);
     if (state.buffer) free (state.buffer);
     if (state.file && state.file != stdin) fclose(state.file);
     cariboulite_close();
+}
+
+//=================================================
+static void stats_reset(stats_st *st)
+{
+    memset(st, 0, sizeof(*st));
+}
+
+//=================================================
+static void stats_update(stats_st *st, const cariboulite_sample_complex_int16 *buf, size_t samples)
+{
+    for (size_t i = 0; i < samples; i++)
+    {
+        long s = buf[i].i;
+        long q = buf[i].q;
+        long ai = labs(s), aq = labs(q);
+
+        st->samples++;
+        st->sum_i += (double) s;
+        st->sum_q += (double) q;
+        st->sum_sq += (double) (s * s + q * q);
+
+        if (ai > st->peak) st->peak = ai;
+        if (aq > st->peak) st->peak = aq;
+        if (s == 0 && q == 0) st->zeros++;
+    }
+}
+
+//=================================================
+// Fold a window into an accumulator (keeps the per-sample loop single-pass)
+static void stats_merge(stats_st *dst, const stats_st *src)
+{
+    dst->samples += src->samples;
+    dst->zeros += src->zeros;
+    dst->sum_i += src->sum_i;
+    dst->sum_q += src->sum_q;
+    dst->sum_sq += src->sum_sq;
+    if (src->peak > dst->peak) dst->peak = src->peak;
+}
+
+//=================================================
+static double stats_dbfs(const stats_st *st)
+{
+    if (st->samples == 0) return -INFINITY;
+
+    double mean_sq = st->sum_sq / ((double) st->samples * 2.0);   // per I / Q component
+    if (mean_sq <= 0) return -INFINITY;
+
+    return 20.0 * log10(sqrt(mean_sq) / TX_FULL_SCALE);
+}
+
+//=================================================
+/*
+ * Modem / FPGA status. Carries the flags the old cariboulite_radio_debug()
+ * dump used to show: the modem state, its MAIN1 irq status (including the
+ * I/Q interface sync-fail bit, the one that says whether the IQ link to the
+ * FPGA is in step) and the FPGA error word.
+ */
+typedef struct
+{
+    cariboulite_radio_state_cmd_en state;
+    uint8_t irq;
+    int trx_ready;
+    int trx_error;
+    int iq_sync_fail;
+    int pll_locked;
+    uint8_t fpga_err;
+} hw_status_st;
+
+//=================================================
+static void hw_status_read(hw_status_st *st)
+{
+    cariboulite_radio_irq_st *irq = NULL;
+
+    st->irq = 0;
+    st->trx_ready = st->trx_error = st->iq_sync_fail = 0;
+
+    cariboulite_radio_get_mod_intertupts(state.radio, &irq);
+    if (irq)
+    {
+        memcpy(&st->irq, irq, sizeof(st->irq));
+        st->trx_ready = irq->trx_ready;
+        st->trx_error = irq->trx_error;
+        st->iq_sync_fail = irq->IQ_if_sync_fail;
+    }
+    cariboulite_radio_get_mod_state(state.radio, &st->state);
+    st->pll_locked = cariboulite_radio_wait_modem_lock(state.radio, 0);
+    caribou_fpga_get_debug(&state.radio->sys->fpga, &st->fpga_err);
+}
+
+//=================================================
+static void hw_status_str(const hw_status_st *st, char *dst, size_t len)
+{
+    snprintf(dst, len, "state %d, irq %02X (ready %d, trx_err %d, iq_sync %s), pll %s, fpga err %02X",
+             (int) st->state, st->irq, st->trx_ready, st->trx_error,
+             st->iq_sync_fail ? "FAIL" : "ok", st->pll_locked ? "locked" : "UNLOCKED",
+             st->fpga_err);
+}
+
+//=================================================
+/*
+ * Human-readable status of the last sample window, on stderr and in the
+ * same shape as rx_test. The throughput shown is what the driver took,
+ * against the modem's own TX sample rate: the gap between the two is the
+ * TX fifo starving.
+ */
+static void stats_report(const stats_st *win, double elapsed_s)
+{
+    char level_str[96], hw_str[128];
+    double eff_msps = elapsed_s > 0 ? (double) win->samples / elapsed_s / 1e6 : 0.0;
+    double ref_msps = (double) state.act_rate / 1e6;
+    hw_status_st hw;
+    static int starve_warned = 0;
+
+    /* with the hardware CW output the buffer content never reaches the
+     * modem DAC, so drive level is meaningless there */
+    if (state.test_pattern == 1)
+        snprintf(level_str, sizeof(level_str), "rms   n/a (hw cw)");
+    else
+    {
+        double mean_i = win->samples ? win->sum_i / (double) win->samples : 0;
+        double mean_q = win->samples ? win->sum_q / (double) win->samples : 0;
+        snprintf(level_str, sizeof(level_str), "rms %6.1f dBFS | peak %5ld | dc %+7.1f/%+7.1f",
+                 stats_dbfs(win), win->peak, mean_i, mean_q);
+    }
+
+    hw_status_read(&hw);
+    hw_status_str(&hw, hw_str, sizeof(hw_str));
+
+    fprintf(stderr,
+        "[TX] ch %d | %5.2f MSPS (%4.0f%% of %.2f) | sent %zu | %s | "
+        "power %3d dBm | %s | short blocks %zu, timeouts %zu\n",
+        state.tx_channel, eff_msps,
+        ref_msps > 0 ? 100.0 * eff_msps / ref_msps : 0.0,
+        ref_msps,
+        state.total_samples,
+        level_str,
+        state.gain, hw_str,
+        state.short_blocks, state.timeouts);
+
+    if (hw.iq_sync_fail)
+        ZF_LOGE("I/Q interface out of sync (irq %02X) - the samples reaching the "
+                "modem are corrupted, restart the stream", hw.irq);
+
+    if (eff_msps < 0.9 * ref_msps && !starve_warned)
+    {
+        ZF_LOGW("Feeding %.2f MSPS while the modem drains %.2f MSPS - the TX "
+                "fifo underruns and the output has gaps", eff_msps, ref_msps);
+        starve_warned = 1;
+    }
+
+    if (win->samples && win->zeros == win->samples && state.test_pattern == 0)
+        ZF_LOGW("Every sample is zero - transmitting silence (check the input file / pipe)");
+}
+
+//=================================================
+// Report + fold the current window once a second (or when forced at exit)
+static void window_flush(int force)
+{
+    int64_t t = now_ms();
+    double elapsed = (double) (t - state.window_ms) / 1000.0;
+
+    if (!state.window.samples || (!force && elapsed < 1.0))
+        return;
+
+    if (!state.quiet)
+        stats_report(&state.window, elapsed);
+    stats_merge(&state.total, &state.window);
+    stats_reset(&state.window);
+    state.window_ms = t;
 }
 
 //=================================================
@@ -372,6 +594,12 @@ int main(int argc, char *argv[])
 
     // get the correct radio from the possible two
     state.radio = cariboulite_get_radio((cariboulite_channel_en)(state.tx_channel));
+    if (state.radio == NULL)
+    {
+        ZF_LOGE("Radio channel %d is not available on this board", state.tx_channel);
+        cariboulite_close();
+        return -1;
+    }
 
     // Allocate tx buffer
     state.native_write_len = cariboulite_radio_get_native_mtu_size_samples(state.radio);
@@ -418,7 +646,37 @@ int main(int argc, char *argv[])
     /* must come after the cutoff setter above: it rewrites the PA register raw */
     cariboulite_radio_set_tx_power(state.radio, state.gain);
 
-    cariboulite_radio_activate_channel(state.radio, cariboulite_channel_dir_tx, true);
+    // read back what the hardware ended up with; the getters are the only
+    // truth about the modem's TX sample rate, so they run before the stream
+    // is up (one of them rewrites the FPGA sample gap register)
+    {
+        double act_freq = 0, lo_freq = 0, if_freq = 0;
+        float act_bw = 0;
+        int act_power = 0;
+        hw_status_st hw;
+        char hw_str[128];
+        cariboulite_radio_get_frequency(state.radio, &act_freq, &lo_freq, &if_freq);
+        cariboulite_radio_get_tx_samp_cutoff_flt(state.radio, &state.act_rate);
+        cariboulite_radio_get_tx_bandwidth_flt(state.radio, &act_bw);
+        cariboulite_radio_get_tx_power(state.radio, &act_power);
+
+        /* the modem has eight fixed sample rates so a request gets snapped;
+         * say so loudly, since the throughput reported below follows the
+         * hardware and not the command line */
+        if (state.act_rate != state.rate)
+            ZF_LOGW("Rate snapped: asked for %.0f, the modem is at %.0f SPS "
+                    "(supported: 4M / 2M / 1.333M / 1M / 800k / 666k / 500k / 400k)",
+                    state.rate, state.act_rate);
+
+        cariboulite_radio_activate_channel(state.radio, cariboulite_channel_dir_tx, true);
+
+        hw_status_read(&hw);
+        hw_status_str(&hw, hw_str, sizeof(hw_str));
+        ZF_LOGI("TX up: channel %d, %.1f Hz (LO %.1f, IF %.1f), %.0f SPS, %.0f Hz analog BW, "
+                "power %d dBm (cmd %d), %s, native chunk %zu samples",
+                state.tx_channel, act_freq, lo_freq, if_freq, state.act_rate, act_bw,
+                act_power, state.gain, hw_str, state.native_write_len);
+    }
 
     // Open the input file for reading (only the default mode streams input)
     if (state.test_pattern == 0)
@@ -440,7 +698,8 @@ int main(int argc, char *argv[])
     }
 
     usleep(100000);
-    unsigned int it = 0;
+    state.start_ms = now_ms();
+    state.window_ms = state.start_ms;
 	while (state.program_running)
 	{
         int ret = 0;
@@ -475,6 +734,7 @@ int main(int argc, char *argv[])
          * stop - never let a timeout drop file data */
         size_t sent = 0;
         int write_failed = 0;
+        int short_block = 0;
         while (sent < nsamples && state.program_running)
         {
             ret = cariboulite_radio_write_samples(state.radio,
@@ -486,31 +746,65 @@ int main(int argc, char *argv[])
                 write_failed = 1;
                 break;
             }
-            sent += ret;
+            if (ret == 0)
+            {
+                // write timeout: the TX fifo is full and not draining
+                state.timeouts++;
+                state.consecutive_timeouts++;
+                if (state.consecutive_timeouts == 1)
+                    ZF_LOGW("Write timeout - samples not being drained (is the channel transmitting?)");
+                if (state.consecutive_timeouts >= 50)
+                {
+                    ZF_LOGE("Stream stalled: %zu consecutive write timeouts after %zu samples",
+                            state.consecutive_timeouts, state.total_samples);
+                    write_failed = 1;
+                    break;
+                }
+                continue;
+            }
+            state.consecutive_timeouts = 0;
+            if ((size_t) ret < nsamples - sent) short_block = 1;
+            sent += (size_t) ret;
         }
         if (write_failed)
             break;
         if (!state.program_running)
             break;
-        ret = (int) sent;
+        if (!sent)
+            continue;
 
-        if (!(it % 67))
-            cariboulite_radio_debug(state.radio);
+        state.blocks++;
+        if (short_block) state.short_blocks++;
+        state.total_samples += sent;
+        stats_update(&state.window, state.buffer, sent);
+        window_flush(0);
 
         if (!state.sample_infinite)
         {
-            state.samples_to_write -= ret;
-            if (state.samples_to_write <= 0)
+            state.samples_to_write = sent >= state.samples_to_write ? 0 : state.samples_to_write - sent;
+            if (state.samples_to_write == 0)
                 break;
-        }
-        if (ret > 0)
-        {
-            it++;
         }
     }
 
     // close the driver and release resources
+    window_flush(1);
     release_system();
-    ZF_LOGI("samples written: %u blocks", it);
+
+    {
+        char level_str[64];
+        double elapsed = (double) (now_ms() - state.start_ms) / 1000.0;
+
+        if (state.test_pattern == 1)
+            snprintf(level_str, sizeof(level_str), "level n/a (hw cw)");
+        else
+            snprintf(level_str, sizeof(level_str), "overall rms %.1f dBFS, peak %ld",
+                     stats_dbfs(&state.total), state.total.peak);
+
+        ZF_LOGI("samples sent: %zu in %zu blocks (%zu short, %zu timeouts) over %.1f s => %.2f MSPS, %s",
+                state.total_samples, state.blocks, state.short_blocks, state.timeouts,
+                elapsed, elapsed > 0 ? (double) state.total_samples / elapsed / 1e6 : 0.0,
+                level_str);
+    }
     return 0;
 }

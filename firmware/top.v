@@ -415,7 +415,7 @@ module top (
 
       .i_rd_clk    (w_clock_sys),
       .i_rd_rst_b  (i_rst_b),
-      .i_rd_en     (w_rx_fifo_push),
+      .i_rd_en     (~w_rx_fifo_full),
       .o_rd_data   (w_rx_fifo_data),
       .o_empty     (w_rx_bridge_empty)
   );
@@ -462,6 +462,7 @@ module top (
   wire w_tx_fifo_push;
   wire [25:0] w_tx_fifo_data;
   wire w_fifo_flush_b;
+  wire w_rx_fifo_full;
 
   samples_fifo_fwft #(
       .ADDR_WIDTH(11),
@@ -486,7 +487,7 @@ module top (
       // RX direction: the rx cdc_bridge pushes, smi_tx pulls
       .lvds_rx_wr_en_i     (w_rx_fifo_push),
       .lvds_rx_wr_data_i   (w_rx_fifo_data),
-      .lvds_rx_full_o      (),
+      .lvds_rx_full_o      (w_rx_fifo_full),
       .smi_tx_rd_en_i      (w_rx_fifo_pull),
       .smi_tx_rd_data_o    (w_rx_fifo_pulled_data),
       .smi_tx_empty_o      (w_rx_fifo_empty)

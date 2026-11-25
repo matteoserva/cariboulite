@@ -304,9 +304,14 @@ again:
         return 0;
     }
 
-    return fds.revents & POLLIN || fds.revents & POLLOUT;
-}
+    if (fds.revents & (POLLERR | POLLHUP | POLLNVAL))
+    {
+        ZF_LOGE("SMI poll error, revents 0x%x", fds.revents);
+        return -1;
+    }
 
+    return (fds.revents & (POLLIN | POLLOUT)) ? 1 : 0;
+}
 //=========================================================================
 static int caribou_smi_timeout_write(caribou_smi_st* dev,
                             uint8_t* buffer,
@@ -326,7 +331,16 @@ static int caribou_smi_timeout_write(caribou_smi_st* dev,
         return 0;
     }
 
-    return write(dev->filedesc, buffer, len);
+    ssize_t w = write(dev->filedesc, buffer, len);
+
+    if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
+        return 0;   /* poll said writable, driver took nothing: retry, not fail */
+    if (w < 0)
+    {
+        ZF_LOGE("SMI write failed: %s", strerror(errno));
+        return -1;
+    }
+    return (int) w;
 }
 
 //=========================================================================
@@ -337,6 +351,11 @@ static int caribou_smi_timeout_read(caribou_smi_st* dev,
 {
     // try reading the file
     int ret = read(dev->filedesc, buffer, len);
+    if (ret < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
+    {
+        ZF_LOGE("SMI read failed: %s", strerror(errno));
+        return -1;
+    }
     if (ret <= 0)
     {    
         int res = caribou_smi_poll(dev, timeout_num_millisec, smi_stream_dir_device_to_smi);

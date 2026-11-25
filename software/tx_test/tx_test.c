@@ -700,6 +700,7 @@ int main(int argc, char *argv[])
     usleep(100000);
     state.start_ms = now_ms();
     state.window_ms = state.start_ms;
+	int write_failed_all = 0;
 	while (state.program_running)
 	{
         int ret = 0;
@@ -767,7 +768,10 @@ int main(int argc, char *argv[])
             sent += (size_t) ret;
         }
         if (write_failed)
+        {
+            write_failed_all = 1;
             break;
+        }
         if (!state.program_running)
             break;
         if (!sent)
@@ -806,5 +810,5 @@ int main(int argc, char *argv[])
                 elapsed, elapsed > 0 ? (double) state.total_samples / elapsed / 1e6 : 0.0,
                 level_str);
     }
-    return 0;
+    return write_failed_all ? -1 : 0;
 }

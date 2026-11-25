@@ -1,4 +1,7 @@
 
+`ifndef CDC_BRIDGE_FWFT_V
+`define CDC_BRIDGE_FWFT_V
+
 module cdc_bridge #(
 	parameter DATA_WIDTH = 26
 )
@@ -73,3 +76,5 @@ module cdc_bridge #(
 	assign o_empty   = i_rd_rst_b ? w_fifo_empty : 1'b1;
 
 endmodule
+
+`endif // CDC_BRIDGE_FWFT_V

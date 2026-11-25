@@ -1,15 +1,3 @@
-/*
-SAMPLES I/Q SWAP:
-
-  one complex sample word in, one complex sample word out, with the I and Q
-  halves exchanged when i_swap is high. The word layout is the one the rest of
-  the datapath uses (see samples_fifo_mux.v / smi_rx.v): I in the upper half,
-  Q in the lower half, 13 bits each in the default 26 bit configuration.
-
-  Pure combinational, no state, no latency: it can sit on either side of the
-  queue or of the cdc bridges without changing their timing contract.
-*/
-
 `ifndef SAMPLES_SWAP_IQ_V
 `define SAMPLES_SWAP_IQ_V
 

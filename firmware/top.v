@@ -479,7 +479,7 @@ module top (
       .smi_rx_wr_data_i    (w_tx_fifo_data),
       .smi_rx_full_o       (w_tx_fifo_full),
       .smi_rx_almost_full_o(w_tx_fifo_almost_full),
-      .lvds_tx_rd_en_i     (w_tx_bridge_wr),
+      .lvds_tx_rd_en_i     (w_tx_fifo_pull),
       .lvds_tx_rd_data_o   (w_tx_bridge_wr_data),
       .lvds_tx_empty_o     (w_tx_fifo_empty),
 
@@ -492,12 +492,13 @@ module top (
       .smi_tx_empty_o      (w_rx_fifo_empty)
   );
 
+  wire w_tx_fifo_pull = ~w_tx_bridge_full;
   wire w_tx_bridge_full;
   wire w_tx_bridge_empty;
   wire w_tx_bridge_pull;
   wire [25:0] w_tx_bridge_data;
   wire [25:0] w_tx_bridge_wr_data;
-  wire w_tx_bridge_wr = ~w_tx_bridge_full;
+  wire w_tx_bridge_wr = ~w_tx_fifo_empty;
 
   cdc_bridge #(
       .DATA_WIDTH(26)

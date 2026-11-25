@@ -99,7 +99,7 @@ module sync_fifo_fwft #(
 		if (reset_n == 1'b0) begin
 			full_o <= 0;
 		end else begin
-			full_o <= (used_next >= FULL_AT);
+			full_o <= used_next[ADDR_WIDTH];
 		end
 	end
 

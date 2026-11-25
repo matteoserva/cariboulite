@@ -463,13 +463,6 @@ module top (
   wire [25:0] w_tx_fifo_data;
   wire w_fifo_flush_b;
 
-  // The whole queue, one instance serving both directions: the datapath is
-  // single stream, so only the live pair is connected through and the idle
-  // side sees full/empty asserted. 2048 x 26 packs into exactly 13 of the
-  // 16 BRAMs. AFULL_KEEP_FREE is asked 2 deeper than the 63 samples of
-  // runway smi_tx.v's DREQ gate counts on at the port, because almost_full_o
-  // is registered and runs two pushes behind. A direction change pulses
-  // i_flush_b so leftovers of the previous burst don't lead the next one.
   samples_fifo_fwft #(
       .ADDR_WIDTH(11),
       .DATA_WIDTH(26),          // 13 + 13 for I and Q
@@ -479,6 +472,7 @@ module top (
       .rst_b_i(i_rst_b),
       .i_flush_b(w_fifo_flush_b),
       .i_dir(control_smi_data_direction),
+      .i_swap(channel),
 
       // TX direction: smi_rx pushes, lvds_tx pulls
       .tx_smi_wr_en_i      (w_tx_fifo_push),

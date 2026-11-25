@@ -1,7 +1,7 @@
 /* 
 MEGAFIFO:
  
-  push ports -> samples_fifo_mux -> queue -> skid -> samples_fifo_demux -> pull ports
+  push ports -> samples_fifo_mux -> i/q swap -> queue -> skid -> samples_fifo_demux -> pull ports
 
 */
 
@@ -10,6 +10,7 @@ MEGAFIFO:
 `include "sync_fifo_fwft.v"
 `include "samples_fifo_mux.v"
 `include "samples_fifo_demux.v"
+`include "samples_swap_iq.v"
 `include "skid_buffer_fwft.v"
 
 module samples_fifo_fwft #(
@@ -22,6 +23,7 @@ module samples_fifo_fwft #(
 	input wire			            rst_b_i,
 	input wire			            i_flush_b,		// sync clear, active low
 	input wire			            i_dir,		// 0 = TX pair live, 1 = RX pair live
+	input wire			            i_swap,		// 1 = I and Q exchanged on the way in
 
 	//-------------------------------------------------------------
 	// port 1 - SMI side, TX direction: smi_rx.v pushes samples in
@@ -58,6 +60,9 @@ module samples_fifo_fwft #(
 	wire			            v_full;
 	wire			            v_almost_full;
 
+	// queue write data: v_wr_data with the halves exchanged when i_swap is set
+	wire [DATA_WIDTH-1:0]		v_q_wr_data;
+
 	wire			            v_rd_en;
 	wire [DATA_WIDTH-1:0]		v_rd_data;
 	wire			            v_empty;
@@ -86,6 +91,14 @@ module samples_fifo_fwft #(
 		.o_wr_data           (v_wr_data),
 		.i_full              (v_full),
 		.i_almost_full       (v_almost_full)
+	);
+
+	samples_swap_iq #(
+		.DATA_WIDTH      (DATA_WIDTH)
+	) u_swap (
+		.i_swap              (i_swap),
+		.i_data              (v_wr_data),
+		.o_data              (v_q_wr_data)
 	);
 
 	// the two pull ports and the queue read port, merged one level down
@@ -132,7 +145,7 @@ module samples_fifo_fwft #(
 		.reset_n      (rst_b_i & i_flush_b),
 
 		.wr_en_i      (v_wr_en),
-		.wr_data_i    (v_wr_data),
+		.wr_data_i    (v_q_wr_data),
 
 		.rd_en_i      (~v_skid_full),
 		.rd_data_o    (v_q_rd_data),

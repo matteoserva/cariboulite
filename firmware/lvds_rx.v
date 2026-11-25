@@ -1,10 +1,15 @@
+`include "cdc_bridge_fwft.v"
+
 module lvds_rx (
     input             i_rst_b,
     input             i_ddr_clk,      // link clock, the DDR data clock
+    input             i_sys_clk,      // queue clock, read side of the crossing
     input      [1:0]  i_ddr_data,
 
-    output            o_fifo_push,    // one i_ddr_clk cycle, bridge write strobe
-    output     [25:0] o_fifo_data,    // the frame word, held along with the strobe
+    output            o_rx_fifo_push,
+    output     [25:0] o_rx_fifo_data,
+    input             i_rx_fifo_full,
+
     input             i_sync_input,
     output     [1:0]  o_debug_state
 );
@@ -22,8 +27,33 @@ module lvds_rx (
 
   reg r_sample_ready;
 
-  assign o_fifo_data = w_frame_word;
-  assign o_fifo_push = r_sample_ready;
+  wire        w_link_push;
+  wire [25:0] w_link_data;
+  wire        w_bridge_full;
+  wire        w_bridge_empty;
+  wire [25:0] w_bridge_data;
+
+  assign w_link_data = w_frame_word;
+  assign w_link_push = r_sample_ready;
+
+  cdc_bridge #(
+      .DATA_WIDTH(26)
+  ) rx_cdc_bridge (
+      .i_wr_clk    (i_ddr_clk),
+      .i_wr_rst_b  (i_rst_b),
+      .i_wr_en     (w_link_push),
+      .i_wr_data   (w_link_data),
+      .o_full      (w_bridge_full),
+
+      .i_rd_clk    (i_sys_clk),
+      .i_rd_rst_b  (i_rst_b),
+      .i_rd_en     (~i_rx_fifo_full),
+      .o_rd_data   (w_bridge_data),
+      .o_empty     (w_bridge_empty)
+  );
+
+  assign o_rx_fifo_data = w_bridge_data;
+  assign o_rx_fifo_push = ~w_bridge_empty;
 
   // bus synchronizer
 always @(posedge i_ddr_clk or negedge i_rst_b) begin

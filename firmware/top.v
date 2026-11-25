@@ -364,11 +364,8 @@ module top (
 
   wire channel;  // RX09 / RX24 select, from smi_ctrl (SMI address pins)
 
-  // RX FIFO Internals. lvds_rx pushes on the link clock; the rx cdc_bridge
-  // below is what hands the word over, so every wire from that bridge onwards
-  // is w_clock_sys domain.
-  wire        w_rx_link_push;   // lvds_rx side, lvds_clock_buf domain
-  wire [25:0] w_rx_link_data;
+  // RX FIFO Internals. lvds_rx crosses link -> sys itself, so every wire from
+  // its push port onwards is w_clock_sys domain.
   wire        w_rx_fifo_push;   // queue side, w_clock_sys domain
   wire [25:0] w_rx_fifo_data;
 
@@ -393,34 +390,15 @@ module top (
   lvds_rx lvds_rx_inst (
       .i_rst_b  (i_rst_b),
       .i_ddr_clk(lvds_clock_buf),
+      .i_sys_clk(w_clock_sys),
       .i_ddr_data (w_lvds_rx),
-      .o_fifo_push(w_rx_link_push),
 
-      .o_fifo_data  (w_rx_link_data),
+      .o_rx_fifo_push (w_rx_fifo_push),
+      .o_rx_fifo_data (w_rx_fifo_data),
+      .i_rx_fifo_full (w_rx_fifo_full),
       .i_sync_input (1'b0),
       .o_debug_state()
   );
-
-  wire w_rx_bridge_full;
-  wire w_rx_bridge_empty;
-
-  cdc_bridge #(
-      .DATA_WIDTH(26)
-  ) rx_cdc_bridge (
-      .i_wr_clk    (lvds_clock_buf),
-      .i_wr_rst_b  (i_rst_b),
-      .i_wr_en     (w_rx_link_push),
-      .i_wr_data   (w_rx_link_data),
-      .o_full      (w_rx_bridge_full),
-
-      .i_rd_clk    (w_clock_sys),
-      .i_rd_rst_b  (i_rst_b),
-      .i_rd_en     (~w_rx_fifo_full),
-      .o_rd_data   (w_rx_fifo_data),
-      .o_empty     (w_rx_bridge_empty)
-  );
-
-  assign w_rx_fifo_push = ~w_rx_bridge_empty;
 
   // RX FIFO Internals (the rest). The queue itself is the merged
   // samples_fifo_fwft instance further down: the datapath is single stream,
@@ -486,7 +464,7 @@ module top (
       .lvds_tx_rd_data_o   (w_tx_fifo_rd_data),
       .lvds_tx_empty_o     (w_tx_fifo_empty),
 
-      // RX direction: the rx cdc_bridge pushes, smi_tx pulls
+      // RX direction: lvds_rx pushes, smi_tx pulls
       .lvds_rx_wr_en_i     (w_rx_fifo_push),
       .lvds_rx_wr_data_i   (w_rx_fifo_data),
       .lvds_rx_full_o      (w_rx_fifo_full),

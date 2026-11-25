@@ -12,11 +12,6 @@ module lvds_tx (
     input        i_sys_clk,        // queue / FPGA clock, probed by lvds_clock_sync
     output       [1:0] o_ddr_data,
 
-    // Queue side FWFT port, i_sys_clk domain. The tx_cdc_bridge instance
-    // below crosses sys -> link, so the state machine sees an ordinary FIFO
-    // contract port in the i_ddr_clk domain: a word stands on w_bridge_data
-    // while w_bridge_empty is low, it is stable until consumed, and one
-    // w_bridge_pull cycle consumes it (doc/FIFO_CONTRACT.md).
     input             i_tx_fifo_empty,
     output            o_tx_fifo_pull,
     input      [25:0] i_tx_fifo_data,

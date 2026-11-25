@@ -442,9 +442,9 @@ module top (
       .i_ddr_clk(~lvds_clock_buf),
       .i_sys_clk(w_clock_sys),
       .o_ddr_data({w_lvds_tx_d0, w_lvds_tx_d1}),
-      .i_fifo_empty(w_tx_bridge_empty),
-      .o_fifo_pull(w_tx_bridge_pull),
-      .i_fifo_data(w_tx_bridge_data),
+      .i_tx_fifo_empty(w_tx_fifo_empty),
+      .o_tx_fifo_pull(w_tx_fifo_pull),
+      .i_tx_fifo_data(w_tx_fifo_rd_data),
       .i_sample_gap(tx_sample_gap),
       .i_tx_state(~w_smi_data_direction),
       .i_sync_input(1'b0),
@@ -463,6 +463,8 @@ module top (
   wire [25:0] w_tx_fifo_data;
   wire w_fifo_flush_b;
   wire w_rx_fifo_full;
+  wire w_tx_fifo_pull;
+  wire [25:0] w_tx_fifo_rd_data;
 
   samples_fifo_fwft #(
       .ADDR_WIDTH(11),
@@ -481,7 +483,7 @@ module top (
       .smi_rx_full_o       (w_tx_fifo_full),
       .smi_rx_almost_full_o(w_tx_fifo_almost_full),
       .lvds_tx_rd_en_i     (w_tx_fifo_pull),
-      .lvds_tx_rd_data_o   (w_tx_bridge_wr_data),
+      .lvds_tx_rd_data_o   (w_tx_fifo_rd_data),
       .lvds_tx_empty_o     (w_tx_fifo_empty),
 
       // RX direction: the rx cdc_bridge pushes, smi_tx pulls
@@ -492,32 +494,6 @@ module top (
       .smi_tx_rd_data_o    (w_rx_fifo_pulled_data),
       .smi_tx_empty_o      (w_rx_fifo_empty)
   );
-
-  wire w_tx_fifo_pull = ~w_tx_bridge_full;
-  wire w_tx_bridge_full;
-  wire w_tx_bridge_empty;
-  wire w_tx_bridge_pull;
-  wire [25:0] w_tx_bridge_data;
-  wire [25:0] w_tx_bridge_wr_data;
-  wire w_tx_bridge_wr = ~w_tx_fifo_empty;
-
-  cdc_bridge #(
-      .DATA_WIDTH(26)
-  ) tx_cdc_bridge (
-      .i_wr_clk    (w_clock_sys),
-      .i_wr_rst_b  (i_rst_b),
-      .i_wr_en     (w_tx_bridge_wr),
-      .i_wr_data   (w_tx_bridge_wr_data),
-      .o_full      (w_tx_bridge_full),
-
-      // same clock lvds_tx runs on, ~lvds_clock_buf
-      .i_rd_clk    (~lvds_clock_buf),
-      .i_rd_rst_b  (i_rst_b),
-      .i_rd_en     (w_tx_bridge_pull),
-      .o_rd_data   (w_tx_bridge_data),
-      .o_empty     (w_tx_bridge_empty)
-  );
-
 
 
 

@@ -5,20 +5,21 @@
  */
 `include "lvds_clock_sync.v"
 `include "lvds_tx_interface.v"
+`include "cdc_bridge_fwft.v"
 module lvds_tx (
     input        i_rst_b,
     input        i_ddr_clk,
     input        i_sys_clk,        // queue / FPGA clock, probed by lvds_clock_sync
     output       [1:0] o_ddr_data,
 
-    // Link-domain FWFT port, fed by the cdc_bridge instance in top.v. The
-    // sys -> link crossing lives in that bridge, so from here the queue looks
-    // like an ordinary FIFO contract port in the i_ddr_clk domain: a word
-    // stands on i_fifo_data while i_fifo_empty is low, it is stable until
-    // consumed, and one o_fifo_pull cycle consumes it (doc/FIFO_CONTRACT.md).
-    input             i_fifo_empty,
-    output            o_fifo_pull,
-    input      [25:0] i_fifo_data,
+    // Queue side FWFT port, i_sys_clk domain. The tx_cdc_bridge instance
+    // below crosses sys -> link, so the state machine sees an ordinary FIFO
+    // contract port in the i_ddr_clk domain: a word stands on w_bridge_data
+    // while w_bridge_empty is low, it is stable until consumed, and one
+    // w_bridge_pull cycle consumes it (doc/FIFO_CONTRACT.md).
+    input             i_tx_fifo_empty,
+    output            o_tx_fifo_pull,
+    input      [25:0] i_tx_fifo_data,
     input [3:0]     i_sample_gap,
     input             i_tx_state,
     input             i_sync_input,
@@ -60,10 +61,36 @@ module lvds_tx (
     assign o_tx_state_bit = 1'b0;
     assign o_sync_state_bit = 1'b0;
 
+    // TX queue -> link crossing. Pops the queue whenever the bridge has room,
+    // takes a word in whenever the state machine consumes one.
+    wire        w_bridge_full;
+    wire        w_bridge_empty;
+    wire        w_bridge_pull;
+    wire [25:0] w_bridge_data;
+
+    cdc_bridge #(
+        .DATA_WIDTH(26)
+    ) tx_cdc_bridge (
+        .i_wr_clk    (i_sys_clk),
+        .i_wr_rst_b  (i_rst_b),
+        .i_wr_en     (~i_tx_fifo_empty),
+        .i_wr_data   (i_tx_fifo_data),
+        .o_full      (w_bridge_full),
+
+        // same clock the serializer and the state machine run on
+        .i_rd_clk    (i_ddr_clk),
+        .i_rd_rst_b  (i_rst_b),
+        .i_rd_en     (w_bridge_pull),
+        .o_rd_data   (w_bridge_data),
+        .o_empty     (w_bridge_empty)
+    );
+
+    assign o_tx_fifo_pull = ~w_bridge_full;
+
     // one cycle consume strobe, issued exactly where the word is built into
     // the frame: tx_state_pretx lasts a single clock, and it is only entered
     // with the bridge non empty
-    assign o_fifo_pull = (r_state == tx_state_tx);
+    assign w_bridge_pull = (r_state == tx_state_tx);
     assign o_debug_word = {i_sample_gap,r_state};
 
     wire lvds_ready_syncd;
@@ -98,8 +125,8 @@ module lvds_tx (
     assign o_heartbeat = r_heartbeat;
 
   wire [31:0] w_data_frame;
-  assign w_data_frame = {({2'b00, i_fifo_data[25:13], 1'b0} | sync_frame[31:16]),
-                                    ({2'b00, i_fifo_data[12:0],  1'b0} | sync_frame[15:0])};
+  assign w_data_frame = {({2'b00, w_bridge_data[25:13], 1'b0} | sync_frame[31:16]),
+                                    ({2'b00, w_bridge_data[12:0],  1'b0} | sync_frame[15:0])};
 
   assign r_fifo_data = (r_state == tx_state_tx)? w_data_frame : zero_frame;
 
@@ -112,14 +139,14 @@ module lvds_tx (
         r_parallel_load <= w_data_sbe_ddr;
         case (r_state)
             tx_state_init:
-                if( !i_fifo_empty) begin
+                if( !w_bridge_empty) begin
                     r_state <= tx_state_sync;
                 end
             tx_state_wait:
                 if (w_data_sbe_ddr) begin
                     if (r_sync_count > 0) begin
                         r_state <= tx_state_sync;
-                    end else if ( i_fifo_empty == 1'b1) begin
+                    end else if ( w_bridge_empty == 1'b1) begin
                         r_state <= tx_state_bubble;
                     end else begin
                         r_state <= tx_state_tx;

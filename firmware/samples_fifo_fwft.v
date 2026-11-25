@@ -36,16 +36,16 @@ module samples_fifo_fwft #(
 	//-------------------------------------------------------------
 	// port 2 - LVDS side, TX direction: lvds_tx.v pulls samples out
 	//-------------------------------------------------------------
-	input wire			            tx_lvds_rd_en_i,
-	output wire [DATA_WIDTH-1:0]	tx_lvds_rd_data_o,
-	output wire				        tx_lvds_empty_o,
+	input wire			            lvds_tx_rd_en_i,
+	output wire [DATA_WIDTH-1:0]	lvds_tx_rd_data_o,
+	output wire				        lvds_tx_empty_o,
 
 	//-------------------------------------------------------------
 	// port 3 - LVDS side, RX direction: lvds_rx.v pushes samples in
 	//-------------------------------------------------------------
-	input wire			            rx_lvds_wr_en_i,
-	input wire [DATA_WIDTH-1:0]		rx_lvds_wr_data_i,
-	output wire				        rx_lvds_full_o,
+	input wire			            lvds_rx_wr_en_i,
+	input wire [DATA_WIDTH-1:0]		lvds_rx_wr_data_i,
+	output wire				        lvds_rx_full_o,
 
 	//-------------------------------------------------------------
 	// port 4 - SMI side, RX direction: smi_tx.v pulls samples out
@@ -83,9 +83,9 @@ module samples_fifo_fwft #(
 		.smi_rx_full_o        (smi_rx_full_o),
 		.smi_rx_almost_full_o (smi_rx_almost_full_o),
 
-		.rx_lvds_wr_en_i      (rx_lvds_wr_en_i),
-		.rx_lvds_wr_data_i    (rx_lvds_wr_data_i),
-		.rx_lvds_full_o       (rx_lvds_full_o),
+		.lvds_rx_wr_en_i      (lvds_rx_wr_en_i),
+		.lvds_rx_wr_data_i    (lvds_rx_wr_data_i),
+		.lvds_rx_full_o       (lvds_rx_full_o),
 
 		.o_wr_en              (v_wr_en),
 		.o_wr_data            (v_wr_data),
@@ -107,9 +107,9 @@ module samples_fifo_fwft #(
 	) u_pull_demux (
 		.i_dir             (i_dir),
 
-		.tx_lvds_rd_en_i   (tx_lvds_rd_en_i),
-		.tx_lvds_rd_data_o (tx_lvds_rd_data_o),
-		.tx_lvds_empty_o   (tx_lvds_empty_o),
+		.lvds_tx_rd_en_i   (lvds_tx_rd_en_i),
+		.lvds_tx_rd_data_o (lvds_tx_rd_data_o),
+		.lvds_tx_empty_o   (lvds_tx_empty_o),
 
 		.smi_tx_rd_en_i    (smi_tx_rd_en_i),
 		.smi_tx_rd_data_o  (smi_tx_rd_data_o),

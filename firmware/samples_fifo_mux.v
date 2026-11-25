@@ -29,9 +29,9 @@ module samples_fifo_mux #(
 	//-------------------------------------------------------------
 	// port 3 - LVDS side, RX direction: lvds_rx.v pushes samples in
 	//-------------------------------------------------------------
-	input wire			            rx_lvds_wr_en_i,
-	input wire [DATA_WIDTH-1:0]		rx_lvds_wr_data_i,
-	output wire				        rx_lvds_full_o,
+	input wire			            lvds_rx_wr_en_i,
+	input wire [DATA_WIDTH-1:0]		lvds_rx_wr_data_i,
+	output wire				        lvds_rx_full_o,
 
 	//-------------------------------------------------------------
 	// write port of the queue (sync_fifo_fwft)
@@ -42,12 +42,12 @@ module samples_fifo_mux #(
 	input wire			            i_almost_full
 );
 
-	assign o_wr_en   = i_dir ? rx_lvds_wr_en_i   : smi_rx_wr_en_i;
-	assign o_wr_data = i_dir ? rx_lvds_wr_data_i : smi_rx_wr_data_i;
+	assign o_wr_en   = i_dir ? lvds_rx_wr_en_i   : smi_rx_wr_en_i;
+	assign o_wr_data = i_dir ? lvds_rx_wr_data_i : smi_rx_wr_data_i;
 
 	assign smi_rx_full_o         = i_dir ? 1'b1      : i_full;
 	assign smi_rx_almost_full_o  = i_dir ? 1'b1      : i_almost_full;
-	assign rx_lvds_full_o        = i_dir ? i_full    : 1'b1;
+	assign lvds_rx_full_o        = i_dir ? i_full    : 1'b1;
 
 endmodule
 

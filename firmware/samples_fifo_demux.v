@@ -20,9 +20,9 @@ module samples_fifo_demux #(
 	//-------------------------------------------------------------
 	// port 2 - LVDS side, TX direction: lvds_tx.v pulls samples out
 	//-------------------------------------------------------------
-	input wire			            tx_lvds_rd_en_i,
-	output wire [DATA_WIDTH-1:0]	tx_lvds_rd_data_o,
-	output wire				        tx_lvds_empty_o,
+	input wire			            lvds_tx_rd_en_i,
+	output wire [DATA_WIDTH-1:0]	lvds_tx_rd_data_o,
+	output wire				        lvds_tx_empty_o,
 
 	//-------------------------------------------------------------
 	// port 4 - SMI side, RX direction: smi_tx.v pulls samples out
@@ -39,11 +39,11 @@ module samples_fifo_demux #(
 	input wire			            i_empty
 );
 
-	assign o_rd_en = i_dir ? smi_tx_rd_en_i : tx_lvds_rd_en_i;
+	assign o_rd_en = i_dir ? smi_tx_rd_en_i : lvds_tx_rd_en_i;
 
-	assign tx_lvds_empty_o      = i_dir ? 1'b1    : i_empty;
+	assign lvds_tx_empty_o      = i_dir ? 1'b1    : i_empty;
 	assign smi_tx_empty_o       = i_dir ? i_empty : 1'b1;
-	assign tx_lvds_rd_data_o    = i_rd_data;
+	assign lvds_tx_rd_data_o    = i_rd_data;
 	assign smi_tx_rd_data_o     = i_rd_data;
 
 endmodule

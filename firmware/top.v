@@ -479,14 +479,14 @@ module top (
       .smi_rx_wr_data_i    (w_tx_fifo_data),
       .smi_rx_full_o       (w_tx_fifo_full),
       .smi_rx_almost_full_o(w_tx_fifo_almost_full),
-      .tx_lvds_rd_en_i     (w_tx_bridge_wr),
-      .tx_lvds_rd_data_o   (w_tx_bridge_wr_data),
-      .tx_lvds_empty_o     (w_tx_fifo_empty),
+      .lvds_tx_rd_en_i     (w_tx_bridge_wr),
+      .lvds_tx_rd_data_o   (w_tx_bridge_wr_data),
+      .lvds_tx_empty_o     (w_tx_fifo_empty),
 
       // RX direction: the rx cdc_bridge pushes, smi_tx pulls
-      .rx_lvds_wr_en_i     (w_rx_fifo_push),
-      .rx_lvds_wr_data_i   (w_rx_fifo_data),
-      .rx_lvds_full_o      (),
+      .lvds_rx_wr_en_i     (w_rx_fifo_push),
+      .lvds_rx_wr_data_i   (w_rx_fifo_data),
+      .lvds_rx_full_o      (),
       .smi_tx_rd_en_i      (w_rx_fifo_pull),
       .smi_tx_rd_data_o    (w_rx_fifo_pulled_data),
       .smi_tx_empty_o      (w_rx_fifo_empty)

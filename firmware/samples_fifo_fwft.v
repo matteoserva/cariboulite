@@ -28,10 +28,10 @@ module samples_fifo_fwft #(
 	//-------------------------------------------------------------
 	// port 1 - SMI side, TX direction: smi_rx.v pushes samples in
 	//-------------------------------------------------------------
-	input wire			            tx_smi_wr_en_i,
-	input wire [DATA_WIDTH-1:0]		tx_smi_wr_data_i,
-	output wire				        tx_smi_full_o,
-	output wire				        tx_smi_almost_full_o,
+	input wire			            smi_rx_wr_en_i,
+	input wire [DATA_WIDTH-1:0]		smi_rx_wr_data_i,
+	output wire				        smi_rx_full_o,
+	output wire				        smi_rx_almost_full_o,
 
 	//-------------------------------------------------------------
 	// port 2 - LVDS side, TX direction: lvds_tx.v pulls samples out
@@ -50,9 +50,9 @@ module samples_fifo_fwft #(
 	//-------------------------------------------------------------
 	// port 4 - SMI side, RX direction: smi_tx.v pulls samples out
 	//-------------------------------------------------------------
-	input wire			            rx_smi_rd_en_i,
-	output wire [DATA_WIDTH-1:0]	rx_smi_rd_data_o,
-	output wire				        rx_smi_empty_o
+	input wire			            smi_tx_rd_en_i,
+	output wire [DATA_WIDTH-1:0]	smi_tx_rd_data_o,
+	output wire				        smi_tx_empty_o
 );
 
 	wire			            v_wr_en;
@@ -76,21 +76,21 @@ module samples_fifo_fwft #(
 	samples_fifo_mux #(
 		.DATA_WIDTH      (DATA_WIDTH)
 	) u_push_mux (
-		.i_dir               (i_dir),
+		.i_dir                (i_dir),
 
-		.tx_smi_wr_en_i      (tx_smi_wr_en_i),
-		.tx_smi_wr_data_i    (tx_smi_wr_data_i),
-		.tx_smi_full_o       (tx_smi_full_o),
-		.tx_smi_almost_full_o(tx_smi_almost_full_o),
+		.smi_rx_wr_en_i       (smi_rx_wr_en_i),
+		.smi_rx_wr_data_i     (smi_rx_wr_data_i),
+		.smi_rx_full_o        (smi_rx_full_o),
+		.smi_rx_almost_full_o (smi_rx_almost_full_o),
 
-		.rx_lvds_wr_en_i     (rx_lvds_wr_en_i),
-		.rx_lvds_wr_data_i   (rx_lvds_wr_data_i),
-		.rx_lvds_full_o      (rx_lvds_full_o),
+		.rx_lvds_wr_en_i      (rx_lvds_wr_en_i),
+		.rx_lvds_wr_data_i    (rx_lvds_wr_data_i),
+		.rx_lvds_full_o       (rx_lvds_full_o),
 
-		.o_wr_en             (v_wr_en),
-		.o_wr_data           (v_wr_data),
-		.i_full              (v_full),
-		.i_almost_full       (v_almost_full)
+		.o_wr_en              (v_wr_en),
+		.o_wr_data            (v_wr_data),
+		.i_full               (v_full),
+		.i_almost_full        (v_almost_full)
 	);
 
 	samples_swap_iq #(
@@ -111,9 +111,9 @@ module samples_fifo_fwft #(
 		.tx_lvds_rd_data_o (tx_lvds_rd_data_o),
 		.tx_lvds_empty_o   (tx_lvds_empty_o),
 
-		.rx_smi_rd_en_i    (rx_smi_rd_en_i),
-		.rx_smi_rd_data_o  (rx_smi_rd_data_o),
-		.rx_smi_empty_o    (rx_smi_empty_o),
+		.smi_tx_rd_en_i    (smi_tx_rd_en_i),
+		.smi_tx_rd_data_o  (smi_tx_rd_data_o),
+		.smi_tx_empty_o    (smi_tx_empty_o),
 
 		.o_rd_en           (v_rd_en),
 		.i_rd_data         (v_rd_data),

@@ -27,9 +27,9 @@ module samples_fifo_demux #(
 	//-------------------------------------------------------------
 	// port 4 - SMI side, RX direction: smi_tx.v pulls samples out
 	//-------------------------------------------------------------
-	input wire			            rx_smi_rd_en_i,
-	output wire [DATA_WIDTH-1:0]	rx_smi_rd_data_o,
-	output wire				        rx_smi_empty_o,
+	input wire			            smi_tx_rd_en_i,
+	output wire [DATA_WIDTH-1:0]	smi_tx_rd_data_o,
+	output wire				        smi_tx_empty_o,
 
 	//-------------------------------------------------------------
 	// read port of the queue (sync_fifo_fwft)
@@ -39,12 +39,12 @@ module samples_fifo_demux #(
 	input wire			            i_empty
 );
 
-	assign o_rd_en = i_dir ? rx_smi_rd_en_i : tx_lvds_rd_en_i;
+	assign o_rd_en = i_dir ? smi_tx_rd_en_i : tx_lvds_rd_en_i;
 
 	assign tx_lvds_empty_o      = i_dir ? 1'b1    : i_empty;
-	assign rx_smi_empty_o       = i_dir ? i_empty : 1'b1;
+	assign smi_tx_empty_o       = i_dir ? i_empty : 1'b1;
 	assign tx_lvds_rd_data_o    = i_rd_data;
-	assign rx_smi_rd_data_o     = i_rd_data;
+	assign smi_tx_rd_data_o     = i_rd_data;
 
 endmodule
 

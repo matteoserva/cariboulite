@@ -475,10 +475,10 @@ module top (
       .i_swap(channel),
 
       // TX direction: smi_rx pushes, lvds_tx pulls
-      .tx_smi_wr_en_i      (w_tx_fifo_push),
-      .tx_smi_wr_data_i    (w_tx_fifo_data),
-      .tx_smi_full_o       (w_tx_fifo_full),
-      .tx_smi_almost_full_o(w_tx_fifo_almost_full),
+      .smi_rx_wr_en_i      (w_tx_fifo_push),
+      .smi_rx_wr_data_i    (w_tx_fifo_data),
+      .smi_rx_full_o       (w_tx_fifo_full),
+      .smi_rx_almost_full_o(w_tx_fifo_almost_full),
       .tx_lvds_rd_en_i     (w_tx_bridge_wr),
       .tx_lvds_rd_data_o   (w_tx_bridge_wr_data),
       .tx_lvds_empty_o     (w_tx_fifo_empty),
@@ -487,9 +487,9 @@ module top (
       .rx_lvds_wr_en_i     (w_rx_fifo_push),
       .rx_lvds_wr_data_i   (w_rx_fifo_data),
       .rx_lvds_full_o      (),
-      .rx_smi_rd_en_i      (w_rx_fifo_pull),
-      .rx_smi_rd_data_o    (w_rx_fifo_pulled_data),
-      .rx_smi_empty_o      (w_rx_fifo_empty)
+      .smi_tx_rd_en_i      (w_rx_fifo_pull),
+      .smi_tx_rd_data_o    (w_rx_fifo_pulled_data),
+      .smi_tx_empty_o      (w_rx_fifo_empty)
   );
 
   wire w_tx_bridge_full;

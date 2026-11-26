@@ -23,4 +23,4 @@ target_link_libraries(rffc507x rt m pthread)
 
 #Set the location for library installation -- i.e., /usr/lib in this case
 # not really necessary in this example. Use "sudo make install" to apply
-install(TARGETS rffc507x DESTINATION /usr/lib)
+install(TARGETS rffc507x DESTINATION lib)

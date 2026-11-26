@@ -7,7 +7,12 @@
 #   release/tx_test            TX stream tester (software/tx_test, standalone cross build)
 #   release/rx_test            RX stream tester (software/rx_test, standalone cross build)
 #   release/smi_stream_dev.ko  kernel module    (driver/, cross kbuild vs rpi-sysroot headers)
+#   release/lib/libcariboulite.{so,a}  C/C++ API library (software/libcariboulite, cross build)
+#   release/include/           libcariboulite public headers (+ lib/pkgconfig/cariboulite.pc)
 #   release/reload_kernel_module.sh  module reload helper (copied from scripts/, runnable on target)
+#
+# Nothing is installed system-wide: release/ is the single tree the target uses
+# (PKG_CONFIG_PATH=$HOME/cariboulite/release/lib/pkgconfig).
 #
 # Targets:
 #   make [all]        build everything and populate release/
@@ -16,6 +21,7 @@
 #   make flash_fpga   build the flash_fpga binary only
 #   make tx_test      build the tx_test binary only
 #   make rx_test      build the rx_test binary only
+#   make libcariboulite  build + stage libcariboulite (shared and static)
 #   make driver       build smi_stream_dev.ko only
 #   make release      re-collect artifacts into release/ (no rebuild)
 #   make clean        clean sub-project outputs + release/
@@ -30,6 +36,13 @@
 #     into rpi-sysroot/ on first use. Pass F=1 / FETCH=1 to force a re-fetch.
 #   - the standalone tools need cmake + gcc-aarch64-linux-gnu (see
 #     scripts/build-standalone.sh; on an aarch64 host they build natively).
+#   - libcariboulite cross-compiles with gcc/g++-aarch64-linux-gnu (see
+#     scripts/build-libcariboulite.sh). Only the library targets are built that
+#     way: the helper executables and the libzmq based production/LCD sources
+#     stay out, so no external aarch64 library is needed on the host.
+#     The internal static archives stay in software/libcariboulite/build-aarch64,
+#     which is what libsoapycariboulite (target-only) should point
+#     CARIBOULITE_BUILD at.
 #   - on-target builds of the full software/ stack are NOT part of this
 #     Makefile (they must run on the Pi; see README / AGENTS.md).
 #
@@ -51,11 +64,11 @@ BIN_NATIVE := software/flash_fpga/build/flash_fpga
 TX_NATIVE  := software/tx_test/build/tx_test
 RX_NATIVE  := software/rx_test/build/rx_test
 
-.PHONY: all release clean firmware firmware_header flash_fpga tx_test rx_test driver help
+.PHONY: all release clean firmware firmware_header flash_fpga tx_test rx_test libcariboulite driver help
 
 all: release
 
-release: firmware firmware_header flash_fpga tx_test rx_test driver
+release: firmware firmware_header flash_fpga tx_test rx_test libcariboulite driver
 	@mkdir -p $(RELEASE_DIR)
 	@cp -f firmware/top.bin $(RELEASE_DIR)/top.bin
 	@u=$$(for f in $(BIN_SRC) $(BIN_NATIVE); do [ -x "$$f" ] && { echo "$$f"; break; }; done); \
@@ -88,6 +101,11 @@ tx_test:
 rx_test:
 	$(SCRIPTS)/build-standalone.sh rx_test
 
+# shared + static libcariboulite, staged into release/{lib,include}.
+# cariboulite_setup.c includes the generated blob header, like tx_test.
+libcariboulite:
+	$(SCRIPTS)/build-libcariboulite.sh --prefix $(RELEASE_DIR)
+
 driver:
 	$(SCRIPTS)/build-driver.sh $(if $(filter 1 y yes on,$(FETCH) $(F)),--fetch)
 
@@ -96,6 +114,8 @@ clean:
 	-$(MAKE) -C firmware clean
 	@echo "==> cleaning standalone tools (flash_fpga, tx_test, rx_test)"
 	-$(SCRIPTS)/build-standalone.sh all --clean
+	@echo "==> cleaning libcariboulite"
+	-$(SCRIPTS)/build-libcariboulite.sh --clean
 	@echo "==> cleaning driver"
 	-$(SCRIPTS)/build-driver.sh --clean
 	@echo "==> removing $(RELEASE_DIR)"

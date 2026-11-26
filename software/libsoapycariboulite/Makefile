@@ -1,0 +1,117 @@
+#
+# libsoapycariboulite -- the SoapySDR driver module of CaribouLite.
+#
+# Produces build/libSoapyCariboulite.so out of src/*.cpp, linking the archives
+# that the libcariboulite cmake build leaves in software/libcariboulite/build:
+#
+#   cmake -S software/libcariboulite -B software/libcariboulite/build
+#   cmake --build software/libcariboulite/build -j2
+#
+# SoapySDR has to be installed where this builds, so it is a target-side build
+# (the host cross sysroot carries no SoapySDR).
+#
+# Targets:
+#   make [all]      build build/libSoapyCariboulite.so
+#   make install    copy the module into the SoapySDR module path (sudo)
+#   make uninstall  remove the installed module
+#   make info       print the resolved compiler / library / module paths
+#   make clean      remove build/
+#
+# Variables:
+#   CXX=...             compiler (default g++, or $(CROSS_COMPILE)g++)
+#   CROSS_COMPILE=...   prefix for a cross build
+#   CARIBOULITE_BUILD=  libcariboulite build dir (default ../libcariboulite/build)
+#   MODULE_DIR=         SoapySDR module directory to install into
+#   DESTDIR=            staging root, for packaging
+#   VERSION=            version stamped into the module (shown by SoapySDRUtil)
+#
+
+TARGET  := SoapyCariboulite
+VERSION ?= 1.2.0
+
+BUILD_DIR := build
+SRC_DIR   := src
+
+CROSS_COMPILE ?=
+CXX           ?= $(CROSS_COMPILE)g++
+
+LIBCARIBOULITE_SRC   := $(abspath $(CURDIR)/../libcariboulite/src)
+CARIBOULITE_BUILD    ?= $(abspath $(CURDIR)/../libcariboulite/build)
+CARIBOULITE_IIR      := $(CARIBOULITE_BUILD)/src/iir
+
+# pkg-config when available, plain -lSoapySDR otherwise
+SOAPY_CFLAGS ?= $(shell pkg-config --cflags SoapySDR 2>/dev/null)
+SOAPY_LIBS   ?= $(shell pkg-config --libs SoapySDR 2>/dev/null || echo -lSoapySDR)
+# first "Search path:" line of SoapySDRUtil --info, same as the old cmake module did
+MODULE_DIR   ?= $(shell SoapySDRUtil --info 2>/dev/null | awk '/Search path/{print $$3; exit}')
+
+CXXFLAGS ?= -O3 -std=c++11 -fPIC
+INCLUDES  = -I$(SRC_DIR) -I$(LIBCARIBOULITE_SRC) -I$(LIBCARIBOULITE_SRC)/iir $(SOAPY_CFLAGS)
+DEFINES  ?=
+WARN      = -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
+            -Wno-parentheses -Wno-psabi -fvisibility=hidden -fvisibility-inlines-hidden
+ALL_CXXFLAGS = $(CXXFLAGS) $(WARN) $(DEFINES) $(INCLUDES)
+
+# libcariboulite.a plus its internal static sub-libraries; iir comes either from
+# the libcariboulite build tree or from the system installation
+CARIBOU_AR = $(wildcard $(CARIBOULITE_BUILD)/libcariboulite.a) \
+             $(wildcard $(CARIBOULITE_BUILD)/src/*/lib*.a)
+IIR_LIB    = $(firstword $(wildcard $(CARIBOULITE_IIR)/libiir.a $(CARIBOULITE_IIR)/libiir.so) -liir)
+
+LDFLAGS ?=
+LIBS     = -Wl,--start-group $(CARIBOU_AR) $(IIR_LIB) -Wl,--end-group \
+           $(SOAPY_LIBS) -lpthread -lrt -lm
+
+SOURCES := $(wildcard $(SRC_DIR)/*.cpp)
+HEADERS := $(wildcard $(SRC_DIR)/*.hpp)
+OBJECTS := $(patsubst $(SRC_DIR)/%.cpp,$(BUILD_DIR)/%.o,$(SOURCES)) $(BUILD_DIR)/Version.o
+TARGET_SO := $(BUILD_DIR)/lib$(TARGET).so
+
+.PHONY: all clean install uninstall info check-libcariboulite
+
+all: $(TARGET_SO)
+
+$(TARGET_SO): check-libcariboulite $(OBJECTS)
+	$(CXX) -shared -o $@ $(OBJECTS) $(LDFLAGS) $(LIBS)
+	@echo "==> built $@ (+ $(words $(CARIBOU_AR)) libcariboulite archives)"
+
+check-libcariboulite:
+	@test -f $(CARIBOULITE_BUILD)/libcariboulite.a || \
+	  { echo "libcariboulite not built: no $(CARIBOULITE_BUILD)/libcariboulite.a"; \
+	    echo "build it with: cmake -S ../libcariboulite -B $(CARIBOULITE_BUILD) && cmake --build $(CARIBOULITE_BUILD) -j2"; \
+	    exit 1; }
+
+$(BUILD_DIR)/Version.o: $(BUILD_DIR)/Version.cpp | $(BUILD_DIR)
+	$(CXX) $(ALL_CXXFLAGS) -c -o $@ $<
+
+$(BUILD_DIR)/Version.cpp: | $(BUILD_DIR)
+	@echo '#include <SoapySDR/Modules.hpp>' > $@
+	@echo 'static const SoapySDR::ModuleVersion register$(TARGET)Version("$(VERSION)");' >> $@
+
+$(BUILD_DIR)/%.o: $(SRC_DIR)/%.cpp $(HEADERS) | $(BUILD_DIR)
+	$(CXX) $(ALL_CXXFLAGS) -c -o $@ $<
+
+$(BUILD_DIR):
+	@mkdir -p $(BUILD_DIR)
+
+install: $(TARGET_SO)
+	@test -n "$(MODULE_DIR)" || { echo "no SoapySDR module directory: install SoapySDR or set MODULE_DIR"; exit 1; }
+	install -d $(DESTDIR)$(MODULE_DIR)
+	install -m 0755 $(TARGET_SO) $(DESTDIR)$(MODULE_DIR)/
+	@echo "==> installed $(TARGET_SO) in $(DESTDIR)$(MODULE_DIR)"
+
+uninstall:
+	@test -n "$(MODULE_DIR)" || { echo "no SoapySDR module directory: set MODULE_DIR"; exit 1; }
+	rm -f $(DESTDIR)$(MODULE_DIR)/lib$(TARGET).so
+	@echo "==> removed $(DESTDIR)$(MODULE_DIR)/lib$(TARGET).so"
+
+info:
+	@echo "CXX            = $(CXX)"
+	@echo "ALL_CXXFLAGS   = $(ALL_CXXFLAGS)"
+	@echo "LIBS           = $(LIBS)"
+	@echo "CARIBOU_AR     = $(CARIBOU_AR)"
+	@echo "IIR_LIB        = $(IIR_LIB)"
+	@echo "MODULE_DIR     = $(MODULE_DIR)"
+
+clean:
+	@rm -rf $(BUILD_DIR)

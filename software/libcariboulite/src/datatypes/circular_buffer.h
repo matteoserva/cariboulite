@@ -2,6 +2,7 @@
 #define __CIRC_BUFFER_H__
 
 #include <string.h>
+#include <stdio.h>
 #include <thread>
 #include <mutex>
 #include <condition_variable>

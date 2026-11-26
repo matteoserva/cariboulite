@@ -1,5 +1,5 @@
-prefix="@BIN_DEST@"
-exec_prefix="${prefix}"/bin
+prefix=${pcfiledir}/..
+exec_prefix="${prefix}"
 libdir="${prefix}/lib"
 includedir="${prefix}/include"
 
@@ -8,4 +8,3 @@ Description: @CMAKE_PROJECT_DESCRIPTION@
 Version: @PROJECT_VERSION@
 Cflags: -I${includedir}
 Libs: -L${libdir} -l@PROJECT_NAME@
-

@@ -25,4 +25,4 @@ add_library(caribou_fpga STATIC ${SOURCES_LIB})
 
 # Set the location for library installation -- i.e., /usr/lib in this case
 # not really necessary in this example. Use "sudo make install" to apply
-install(TARGETS caribou_fpga DESTINATION /usr/lib)
+install(TARGETS caribou_fpga DESTINATION lib)

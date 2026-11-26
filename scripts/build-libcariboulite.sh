@@ -1,0 +1,175 @@
+#!/usr/bin/env bash
+#
+# build-libcariboulite.sh
+#
+# Build software/libcariboulite, the CaribouLite C/C++ API library:
+#
+#   libcariboulite.so + libcariboulite.a  (the internal static sub-libraries
+#   stay in the build tree)
+#
+# Modes (auto-detected from the host architecture, like build-standalone.sh):
+#   native (aarch64 host / the target itself): software/libcariboulite/build
+#   cross  (x86_64 host, gcc-aarch64-linux-gnu): software/libcariboulite/build-aarch64
+#
+# The cross flow builds the library targets only: the helper executables
+# (-DCARIBOULITE_BUILD_APPS=OFF) and the libzmq based LCD / production
+# self-test sources (-DCARIBOULITE_BUILD_ZMQ=OFF) are left out, so no library
+# other than the aarch64 libc/libstdc++ is needed on the host.
+#
+# Artifacts are then staged into release/ (nothing is installed system-wide):
+#   release/lib/libcariboulite.so         release/include/<public headers>
+#   release/lib/libcariboulite.a          release/lib/pkgconfig/cariboulite.pc
+# release/ is shared with the target, so consumers there use it directly:
+#   PKG_CONFIG_PATH=$HOME/cariboulite/release/lib/pkgconfig
+#   cc ... -I$HOME/cariboulite/release/include -L$HOME/cariboulite/release/lib -lcariboulite
+#
+# libsoapycariboulite (target-only) links the internal archives; point it at
+# this build tree, which keeps the layout it expects:
+#   make CARIBOULITE_BUILD=$HOME/cariboulite/software/libcariboulite/build-aarch64
+#
+# Host cross deps: apt install cmake gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+#
+# Usage: scripts/build-libcariboulite.sh [options]
+#        scripts/build-libcariboulite.sh --cross --prefix /tmp/stage
+
+set -euo pipefail
+
+PROGRAM_NAME="$(basename "$0")"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
+LIB_DIR="$REPO_ROOT/software/libcariboulite"
+
+CROSS_COMPILE_PREFIX="${CROSS_COMPILE:-aarch64-linux-gnu-}"
+# native (on-target) builds must stay light: the Pi has little RAM and
+# several concurrent CMake compiles can OOM-crash it.
+MAKE_JOBS="${MAKE_JOBS:-2}"
+PREFIX="$REPO_ROOT/release"
+STAGE=1
+CLEAN=0
+ALL_TARGETS=0
+MODE=""
+
+usage() {
+    cat <<EOF
+Usage: $PROGRAM_NAME [options]
+
+Build libcariboulite (shared + static) and stage it into release/.
+
+Options:
+  --native        force a native build (default on aarch64 hosts)
+  --cross         force an aarch64 cross build (default on x86_64 hosts)
+  --all-targets   also build the helper executables (needs libzmq for some)
+  --prefix DIR    staging directory (default: $PREFIX)
+  --no-install    build only, do not stage the artifacts
+  --clean         remove the libcariboulite build directories and exit
+  -h, --help      this help
+
+Note: src/cariboulite_fpga_firmware.h is generated (not in git). Run
+      'make firmware_header' first.
+EOF
+}
+
+die() { printf '%s: error: %s\n' "$PROGRAM_NAME" "$*" >&2; exit 1; }
+say() { printf '%s\n' "$*" >&2; }
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --native)      MODE="native" ;;
+        --cross)       MODE="cross" ;;
+        --all-targets) ALL_TARGETS=1 ;;
+        --prefix)      PREFIX="$2"; shift ;;
+        --no-install)  STAGE=0 ;;
+        --clean)       CLEAN=1 ;;
+        -h|--help)     usage; exit 0 ;;
+        *)             usage >&2; die "unexpected argument: $1" ;;
+    esac
+    shift
+done
+
+if [ "$CLEAN" -eq 1 ]; then
+    rm -rf "$LIB_DIR/build" "$LIB_DIR/build-aarch64"
+    say "==> cleaned libcariboulite build directories"
+    exit 0
+fi
+
+command -v cmake >/dev/null || die "cmake not found -- install it (apt install cmake)"
+
+# one build at a time - concurrent runs can exhaust the target's RAM
+LOCK="$REPO_ROOT/.build-libcariboulite.lock"
+exec 9>"$LOCK"
+flock -n 9 || die "another $PROGRAM_NAME is already running (lock: $LOCK)"
+
+if [ -z "$MODE" ]; then
+    case "$(uname -m)" in
+        aarch64|armv8l) MODE="native" ;;
+        *)              MODE="cross" ;;
+    esac
+fi
+
+# cariboulite_setup.c includes this generated blob header (make firmware_header)
+if [ ! -f "$LIB_DIR/src/cariboulite_fpga_firmware.h" ]; then
+    die "src/cariboulite_fpga_firmware.h is missing -- run 'make firmware_header' first"
+fi
+
+CMAKE_ARGS=()
+BUILD_TARGETS=(cariboulite cariboulite_shared)
+if [ "$ALL_TARGETS" -eq 1 ]; then
+    BUILD_TARGETS=()
+elif [ "$MODE" = "cross" ]; then
+    # executables need libzmq (and produce aarch64 binaries nobody runs here)
+    CMAKE_ARGS+=(-DCARIBOULITE_BUILD_APPS=OFF -DCARIBOULITE_BUILD_ZMQ=OFF)
+fi
+
+if [ "$MODE" = "cross" ]; then
+    CC="${CROSS_COMPILE_PREFIX}gcc"
+    CXX="${CROSS_COMPILE_PREFIX}g++"
+    command -v "$CC" >/dev/null || die \
+        "cross compiler $CC not found -- install gcc-aarch64-linux-gnu (apt install), or build natively on the target"
+    command -v "$CXX" >/dev/null || die \
+        "cross compiler $CXX not found -- install g++-aarch64-linux-gnu (apt install)"
+    BUILD_DIR="$LIB_DIR/build-aarch64"
+    say "==> cross-building libcariboulite for aarch64 with $CC / $CXX"
+    cmake -S "$LIB_DIR" -B "$BUILD_DIR" \
+          -DCMAKE_TOOLCHAIN_FILE="$LIB_DIR/aarch64-toolchain.cmake" \
+          -DCROSS_COMPILE="$CROSS_COMPILE_PREFIX" \
+          "${CMAKE_ARGS[@]}"
+    JOBS="$(nproc)"
+else
+    BUILD_DIR="$LIB_DIR/build"
+    say "==> natively building libcariboulite on $(uname -m) (-j$MAKE_JOBS)"
+    cmake -S "$LIB_DIR" -B "$BUILD_DIR" "${CMAKE_ARGS[@]+"${CMAKE_ARGS[@]}"}"
+    JOBS="$MAKE_JOBS"
+fi
+
+if [ ${#BUILD_TARGETS[@]} -gt 0 ]; then
+    cmake --build "$BUILD_DIR" -j"$JOBS" -- "${BUILD_TARGETS[@]}"
+else
+    cmake --build "$BUILD_DIR" -j"$JOBS"
+fi
+
+SO="$BUILD_DIR/libcariboulite.so"
+[ -f "$SO" ] || die "build finished but $SO is missing"
+file "$SO" >&2
+AR="$BUILD_DIR/libcariboulite.a"
+[ -f "$AR" ] || die "build finished but $AR is missing"
+
+if [ "$STAGE" -eq 0 ]; then
+    say "==> built: $BUILD_DIR (staging skipped)"
+    exit 0
+fi
+
+PREFIX="$(realpath -m "$PREFIX")"
+say "==> staging libcariboulite into $PREFIX"
+mkdir -p "$PREFIX/lib/pkgconfig" "$PREFIX/include"
+# cp -f (not -a): the NAS mount refuses permission preservation, and the
+# library currently has no VERSION symlinks to carry over
+rm -f "$PREFIX"/lib/libcariboulite.so* "$PREFIX"/lib/libcariboulite.a
+cp -f "$BUILD_DIR"/libcariboulite.so* "$PREFIX/lib/"
+cp -f "$AR" "$PREFIX/lib/"
+chmod 755 "$PREFIX"/lib/libcariboulite.so*
+cp -f "$LIB_DIR/src/cariboulite.h" "$LIB_DIR/src/cariboulite_radio.h" \
+      "$LIB_DIR/src/CaribouLite.hpp" "$PREFIX/include/"
+cp -f "$BUILD_DIR/cariboulite.pc" "$PREFIX/lib/pkgconfig/cariboulite.pc"
+
+say "==> $PREFIX now holds:"
+find "$PREFIX/lib" "$PREFIX/include" -maxdepth 1 -iname '*cariboulite*' -printf '%y %p\n' 2>/dev/null | sort

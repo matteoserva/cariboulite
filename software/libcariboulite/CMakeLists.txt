@@ -7,6 +7,12 @@ project(cariboulite
 set(CMAKE_BUILD_TYPE Release)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+# The helper executables and the libzmq based production self-test / LCD
+# sources are the only parts needing external libraries, so a library-only
+# build (cross included) works with both switched off.
+option(CARIBOULITE_BUILD_APPS "Build the helper executables" ON)
+option(CARIBOULITE_BUILD_ZMQ "Build the libzmq based lcd / production_testing sources" ON)
+
 # Bring the headers
 include_directories(./src)
 include_directories(${PROJECT_SOURCE_DIR}/src)
@@ -62,6 +68,7 @@ set_target_properties(cariboulite_shared PROPERTIES OUTPUT_NAME cariboulite)
 # ----------------------------------
 # TESTS - source files for the tests
 # ----------------------------------
+if (CARIBOULITE_BUILD_APPS)
 set(SOURCES_CARIBOU_PROGRAMMER test/caribou_programmer.c)
 set(SOURCES_FPGA_COMM test/fpga_comm_test.c)
 set(SOURCES_TEST_MAIN src/cariboulite_test_app.c src/app_menu.c)
@@ -80,38 +87,38 @@ target_link_libraries(cariboulite_util cariboulite)
 
 set_target_properties( caribou_programmer PROPERTIES RUNTIME_OUTPUT_DIRECTORY test)
 set_target_properties( fpgacomm PROPERTIES RUNTIME_OUTPUT_DIRECTORY test)
+endif (CARIBOULITE_BUILD_APPS)
 
 # ------------
 # INSTALLATION
 # ------------
 
-# install prefix taken from the SoapySDR installation, when present, so the
-# library ends up where SoapySDR modules / gr-caribouLite look for it
-execute_process (
-    COMMAND bash -c "SoapySDRUtil --info | grep 'Search path' | cut -d':' -f2 | xargs | cut -d' ' -f1 | awk -F '/lib/' '{print $1}' | xargs"
-    OUTPUT_VARIABLE BIN_DEST
-)
-string(STRIP ${BIN_DEST} BIN_DEST)
-if (BIN_DEST STREQUAL "")
-    set(BIN_DEST ${CMAKE_INSTALL_PREFIX})
+# Nothing is installed system-wide by default: without an explicit
+# -DCMAKE_INSTALL_PREFIX the artifacts go to the repo release/ folder,
+# which is the same tree the target sees (cariboulite/release/).
+if (CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
+    set(CMAKE_INSTALL_PREFIX "${PROJECT_SOURCE_DIR}/../../release"
+        CACHE PATH "install prefix" FORCE)
 endif ()
 
-install(TARGETS cariboulite 
-        LIBRARY DESTINATION ${BIN_DEST}/lib/
-        ARCHIVE DESTINATION ${BIN_DEST}/lib/
-        PUBLIC_HEADER DESTINATION ${BIN_DEST}/include/)
-        
-install(TARGETS cariboulite_shared
-        LIBRARY DESTINATION ${BIN_DEST}/lib/
-        ARCHIVE DESTINATION ${BIN_DEST}/lib/
-        PUBLIC_HEADER DESTINATION ${BIN_DEST}/include/)
+install(TARGETS cariboulite
+        LIBRARY DESTINATION lib
+        ARCHIVE DESTINATION lib
+        PUBLIC_HEADER DESTINATION include)
 
-# generate pc file for pkg-config
+install(TARGETS cariboulite_shared
+        LIBRARY DESTINATION lib
+        ARCHIVE DESTINATION lib
+        PUBLIC_HEADER DESTINATION include)
+
+# generate pc file for pkg-config (prefix is ${pcfiledir} relative, so the
+# file stays valid wherever release/ ends up being placed)
 set(PC_FILE cariboulite)
 configure_file(cariboulite.pc.in
-               cariboulite.pc @ONLY)        
-install(FILES ${CMAKE_BINARY_DIR}/cariboulite.pc 
-        DESTINATION ${BIN_DEST}/lib/pkgconfig/)
-        
-#install(TARGETS cariboulite_test_app DESTINATION ${BIN_DEST}/bin/)
-install(TARGETS cariboulite_util DESTINATION ${BIN_DEST}/bin/)
+               cariboulite.pc @ONLY)
+install(FILES ${CMAKE_BINARY_DIR}/cariboulite.pc
+        DESTINATION lib/pkgconfig/)
+
+if (CARIBOULITE_BUILD_APPS)
+    install(TARGETS cariboulite_util DESTINATION bin)
+endif ()

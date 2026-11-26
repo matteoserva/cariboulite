@@ -21,4 +21,4 @@ add_library(at86rf215 STATIC ${SOURCES_LIB})
 
 #Set the location for library installation -- i.e., /usr/lib in this case
 # not really necessary in this example. Use "sudo make install" to apply
-install(TARGETS at86rf215 DESTINATION /usr/lib)
+install(TARGETS at86rf215 DESTINATION lib)

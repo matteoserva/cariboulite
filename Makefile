@@ -8,8 +8,11 @@
 #   release/rx_test            RX stream tester (software/rx_test, standalone cross build)
 #   release/smi_stream_dev.ko  kernel module    (driver/, cross kbuild vs rpi-sysroot headers)
 #   release/libcariboulite.so    C/C++ API library (software/libcariboulite, cross build)
+#   release/libSoapyCariboulite.so SoapySDR module (software/libsoapycariboulite, cross build)
 #   release/include/             libcariboulite public headers
 #   release/reload_kernel_module.sh  module reload helper (copied from scripts/, runnable on target)
+#   release/launch_soapy_server.sh   SoapySDR server launcher (points the server and
+#                                    the loader at release/, no environment to set up)
 #
 # Nothing is installed system-wide: release/ is the single flat tree the target
 # uses (LD_LIBRARY_PATH=$HOME/cariboulite/release, headers in release/include).
@@ -22,6 +25,7 @@
 #   make tx_test      build the tx_test binary only
 #   make rx_test      build the rx_test binary only
 #   make libcariboulite  build + stage libcariboulite (shared and static)
+#   make libsoapycariboulite  build + stage the SoapySDR module (SOAPY=0 skips it)
 #   make driver       build smi_stream_dev.ko only
 #   make release      re-collect artifacts into release/ (no rebuild)
 #   make clean        clean sub-project outputs + release/
@@ -42,8 +46,17 @@
 #     stay out, so no external aarch64 library is needed on the host.
 #     release/ only gets libcariboulite.so + the public headers: the internal
 #     static archives stay in software/libcariboulite/build-aarch64,
-#     which is what libsoapycariboulite (target-only) should point
-#     CARIBOULITE_BUILD at.
+#     which is what libsoapycariboulite points CARIBOULITE_BUILD at.
+#   - libSoapyCariboulite.so cross-compiles too, against the target's SoapySDR
+#     dev files mirrored into rpi-sysroot/ (FETCH=1 / F=1 forces a re-sync, and
+#     scripts/build-soapycariboulite.sh --fetch does the same on its own). The
+#     target needs libsoapysdr-dev installed. The module links the static
+#     libcariboulite archives and gets a '$ORIGIN' RUNPATH, so release/ is a
+#     self-contained SoapySDR plugin directory:
+#       release/launch_soapy_server.sh   (also staged into release/)
+#     The C++ of that module deliberately avoids the constructs whose glibc /
+#     libstdc++ symbols are newer on the host than on the target (C23 strtol
+#     redirects, iostream library init), so it still loads on the Pi.
 #   - on-target builds of the full software/ stack are NOT part of this
 #     Makefile (they must run on the Pi; see README / AGENTS.md).
 #
@@ -65,11 +78,18 @@ BIN_NATIVE := software/flash_fpga/build/flash_fpga
 TX_NATIVE  := software/tx_test/build/tx_test
 RX_NATIVE  := software/rx_test/build/rx_test
 
-.PHONY: all release clean firmware firmware_header flash_fpga tx_test rx_test libcariboulite driver help
+.PHONY: all release clean firmware firmware_header flash_fpga tx_test rx_test libcariboulite libsoapycariboulite libSoapyCariboulite.so driver help
+
+# SOAPY=0 skips the SoapySDR module (e.g. no target to read the SoapySDR dev files from)
+SOAPY ?= 1
+ARTIFACTS := firmware firmware_header flash_fpga tx_test rx_test libcariboulite driver
+ifeq ($(filter 0 n no off,$(SOAPY)),)
+ARTIFACTS += libsoapycariboulite
+endif
 
 all: release
 
-release: firmware firmware_header flash_fpga tx_test rx_test libcariboulite driver
+release: $(ARTIFACTS)
 	@mkdir -p $(RELEASE_DIR)
 	@cp -f firmware/top.bin $(RELEASE_DIR)/top.bin
 	@u=$$(for f in $(BIN_SRC) $(BIN_NATIVE); do [ -x "$$f" ] && { echo "$$f"; break; }; done); \
@@ -80,6 +100,8 @@ release: firmware firmware_header flash_fpga tx_test rx_test libcariboulite driv
 		 [ -n "$$u" ] || { echo "rx_test binary missing"; exit 1; }; cp -f "$$u" $(RELEASE_DIR)/rx_test
 	@[ -f $(KO_SRC) ] || { echo "driver module missing"; exit 1; }; cp -f $(KO_SRC) $(RELEASE_DIR)/
 	@cp -f $(SCRIPTS)/reload_kernel_module.sh $(RELEASE_DIR)/reload_kernel_module.sh
+	@cp -f $(SCRIPTS)/launch_soapy_server.sh $(RELEASE_DIR)/launch_soapy_server.sh
+	@chmod 755 $(RELEASE_DIR)/launch_soapy_server.sh
 	@echo "==> release/ contents:"
 	@ls -l $(RELEASE_DIR)
 
@@ -108,6 +130,16 @@ rx_test:
 libcariboulite:
 	$(SCRIPTS)/build-libcariboulite.sh --prefix $(RELEASE_DIR)
 
+# the SoapySDR module: built against the SoapySDR dev files mirrored from the
+# target into rpi-sysroot/, linked with a '$ORIGIN' RUNPATH and staged into
+# release/ as release/libSoapyCariboulite.so. Needs the libcariboulite archives.
+# 'make libSoapyCariboulite.so' works as an alias.
+libsoapycariboulite: libcariboulite
+	$(SCRIPTS)/build-soapycariboulite.sh --prefix $(RELEASE_DIR) \
+		$(if $(filter 1 y yes on,$(FETCH) $(F)),--fetch)
+
+libSoapyCariboulite.so: libsoapycariboulite
+
 driver:
 	$(SCRIPTS)/build-driver.sh $(if $(filter 1 y yes on,$(FETCH) $(F)),--fetch)
 
@@ -118,6 +150,8 @@ clean:
 	-$(SCRIPTS)/build-standalone.sh all --clean
 	@echo "==> cleaning libcariboulite"
 	-$(SCRIPTS)/build-libcariboulite.sh --clean
+	@echo "==> cleaning libsoapycariboulite"
+	-$(SCRIPTS)/build-soapycariboulite.sh --clean
 	@echo "==> cleaning driver"
 	-$(SCRIPTS)/build-driver.sh --clean
 	@echo "==> removing $(RELEASE_DIR)"

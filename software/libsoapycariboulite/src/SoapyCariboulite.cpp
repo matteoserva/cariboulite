@@ -1,8 +1,22 @@
 #include <SoapySDR/Device.hpp>
 #include <SoapySDR/Registry.hpp>
-#include <sstream>
-#include <iostream>
+#include <SoapySDR/Logger.h>
+#include <cstdio>
+#include <string>
 #include "Cariboulite.hpp"
+
+// strtol()/sscanf() are redirected to the glibc >= 2.38 C23 variants by newer
+// toolchains, which the target's glibc does not provide: parse by hand instead
+static int parseInt(const std::string &s)
+{
+    size_t i = 0;
+    int sign = 1;
+    if (i < s.size() && (s[i] == '-' || s[i] == '+')) sign = (s[i++] == '-') ? -1 : 1;
+    int value = 0;
+    for (; i < s.size() && s[i] >= '0' && s[i] <= '9'; i++)
+        value = value * 10 + (s[i] - '0');
+    return sign * value;
+}
 
 
 /***********************************************************************
@@ -14,9 +28,9 @@ SoapySDR::KwargsList findCariboulite(const SoapySDR::Kwargs &args)
     hat_board_info_st board_info;
     std::vector<SoapySDR::Kwargs> results;
 
-	std::cout << "Printing 'findCariboulite' Request:" << std::endl;
+	SoapySDR_logf(SOAPY_SDR_DEBUG, "Printing 'findCariboulite' Request:");
 	for (auto const &pair: args) {
-        std::cout << "    {" << pair.first << ": " << pair.second << "}\n";
+        SoapySDR_logf(SOAPY_SDR_DEBUG, "    {%s: %s}", pair.first.c_str(), pair.second.c_str());
     }
 
 	// Library Version
@@ -48,16 +62,18 @@ SoapySDR::KwargsList findCariboulite(const SoapySDR::Kwargs &args)
                 SoapySDR::Kwargs soapyInfo;
 
                 // Construct serial numbers and labels
-                std::stringstream serialstr;
-                std::stringstream label;
-                serialstr << std::hex << ((board_info.numeric_serial_number << 1) | ch);
-                label << (ch?std::string("CaribouLite HiF"):std::string("CaribouLite S1G")) << "[" << serialstr.str() << "]";
+                char serialbuf[16];
+                snprintf(serialbuf, sizeof(serialbuf), "%x",
+                         (unsigned)((board_info.numeric_serial_number << 1) | ch));
+                std::string serialstr(serialbuf);
+                std::string label = std::string(ch ? "CaribouLite HiF" : "CaribouLite S1G") +
+                                    "[" + serialstr + "]";
 
-                SoapySDR_logf(SOAPY_SDR_DEBUG, "Serial %s", serialstr.str().c_str());        
+                SoapySDR_logf(SOAPY_SDR_DEBUG, "Serial %s", serialstr.c_str());        
 
                 soapyInfo["device_id"] = std::to_string(devId);
-                soapyInfo["label"] = label.str();
-                soapyInfo["serial"] = serialstr.str();
+                soapyInfo["label"] = label;
+                soapyInfo["serial"] = serialstr;
                 soapyInfo["name"] = board_info.product_name;
                 soapyInfo["vendor"] = board_info.product_vendor;
                 soapyInfo["uuid"] = board_info.product_uuid;
@@ -88,7 +104,7 @@ SoapySDR::KwargsList findCariboulite(const SoapySDR::Kwargs &args)
     std::vector<SoapySDR::Kwargs> filteredResults;
 
 	// requested device number (devNum)
-    int req_dev_num = 			argRequested("device_id") ? atoi(args.at("device_id").c_str()) : -1;
+    int req_dev_num = 			argRequested("device_id") ? parseInt(args.at("device_id")) : -1;
 	std::string req_serial = 	argRequested("serial") 	? args.at("serial") : "";
 	std::string req_label = 	argRequested("label") 	? args.at("label") : "";
 	std::string req_channel = 	argRequested("channel") 	? args.at("channel") : "";
@@ -97,7 +113,7 @@ SoapySDR::KwargsList findCariboulite(const SoapySDR::Kwargs &args)
     for (size_t i = 0; i < results.size(); i++)
     {
 		SoapySDR::Kwargs curArgs = results[i];
-		int curDevNum = atoi(curArgs.at("device_id").c_str());
+		int curDevNum = parseInt(curArgs.at("device_id"));
 		std::string curSerial = curArgs.at("serial");
 		std::string curLabel = curArgs.at("label");
 		std::string curChannel = curArgs.at("channel");

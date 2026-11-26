@@ -7,38 +7,50 @@
 #   cmake -S software/libcariboulite -B software/libcariboulite/build
 #   cmake --build software/libcariboulite/build -j2
 #
-# SoapySDR has to be installed where this builds, so it is a target-side build
-# (the host cross sysroot carries no SoapySDR).
+# SoapySDR has to be installed where this builds natively; from the host,
+# scripts/build-soapycariboulite.sh mirrors the target's SoapySDR headers and
+# libSoapySDR.so into rpi-sysroot/ and cross-builds this against them, staging
+# the result as release/libSoapyCariboulite.so (BUILD_DIR=build-aarch64).
 #
 # Targets:
 #   make [all]      build build/libSoapyCariboulite.so
 #   make install    copy the module into the SoapySDR module path (sudo)
 #   make uninstall  remove the installed module
 #   make info       print the resolved compiler / library / module paths
-#   make clean      remove build/
+#   make clean      remove $(BUILD_DIR)
 #
 # Variables:
 #   CXX=...             compiler (default g++, or $(CROSS_COMPILE)g++)
 #   CROSS_COMPILE=...   prefix for a cross build
+#   BUILD_DIR=...       build directory (default build, use build-aarch64
+#                       for the host cross build driven by ../../Makefile)
 #   CARIBOULITE_BUILD=  libcariboulite build dir (default ../libcariboulite/build)
 #   USE_IIR=1           build the RX digital filters below the 200 kHz analog
 #                       floor; needs the iir1 library (the vendored
 #                       libcariboulite/src/iir submodule, or a system -liir).
 #                       Off by default: the module then only offers the analog
 #                       bandwidths and links no external DSP library.
+#   RPATH=...           DT_RUNPATH of the module (default '$ORIGIN': shipped
+#                       flat next to its libraries in release/)
 #   MODULE_DIR=         SoapySDR module directory to install into
 #   DESTDIR=            staging root, for packaging
 #   VERSION=            version stamped into the module (shown by SoapySDRUtil)
+#
+# The host does not carry SoapySDR, so scripts/build-soapycariboulite.sh passes
+# SOAPY_CFLAGS/SOAPY_LIBS pointing at that mirror instead of using pkg-config.
 #
 
 TARGET  := SoapyCariboulite
 VERSION ?= 1.2.0
 
-BUILD_DIR := build
+BUILD_DIR ?= build
 SRC_DIR   := src
 
 CROSS_COMPILE ?=
-CXX           ?= $(CROSS_COMPILE)g++
+# make predefines CXX=g++, so '?=' would never fire: only replace the default
+ifeq ($(origin CXX),default)
+CXX := $(CROSS_COMPILE)g++
+endif
 
 LIBCARIBOULITE_SRC   := $(abspath $(CURDIR)/../libcariboulite/src)
 CARIBOULITE_BUILD    ?= $(abspath $(CURDIR)/../libcariboulite/build)
@@ -73,8 +85,16 @@ endif
 ALL_CXXFLAGS += $(IIR_CFLAGS)
 
 LDFLAGS ?=
+# release/ is flat: resolve the module's direct dependencies from its own
+# directory, so it finds libcariboulite.so / libiir.so without LD_LIBRARY_PATH
+RPATH     ?= '$$ORIGIN'
+ifeq ($(strip $(RPATH)),)
+RPATH_FLAG =
+else
+RPATH_FLAG = -Wl,-rpath,$(RPATH)
+endif
 LIBS     = -Wl,--start-group $(CARIBOU_AR) $(IIR_LIB) -Wl,--end-group \
-           $(SOAPY_LIBS) -lpthread -lrt -lm
+           $(SOAPY_LIBS) -lpthread -lrt -lm $(RPATH_FLAG)
 
 SOURCES := $(wildcard $(SRC_DIR)/*.cpp)
 HEADERS := $(wildcard $(SRC_DIR)/*.hpp)
@@ -124,6 +144,7 @@ info:
 	@echo "ALL_CXXFLAGS   = $(ALL_CXXFLAGS)"
 	@echo "USE_IIR        = $(USE_IIR)"
 	@echo "LIBS           = $(LIBS)"
+	@echo "RPATH          = $(RPATH)"
 	@echo "CARIBOU_AR     = $(CARIBOU_AR)"
 	@echo "IIR_LIB        = $(IIR_LIB)"
 	@echo "MODULE_DIR     = $(MODULE_DIR)"

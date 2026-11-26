@@ -2,14 +2,32 @@
 
 The SoapySDR driver module of CaribouLite: `make` produces
 `build/libSoapyCariboulite.so` from `src/*.cpp`, linking the archives left by the
-libcariboulite cmake build. It is a target-side build (SoapySDR must be
-installed where this builds).
+libcariboulite cmake build. It builds natively on the target (where SoapySDR is
+installed) and cross-builds from the host through `scripts/build-soapycariboulite.sh`,
+which compiles against the SoapySDR dev files mirrored from the target into
+`rpi-sysroot/` and stages the result as `release/libSoapyCariboulite.so`.
 
 ```
 cmake -S ../libcariboulite -B ../libcariboulite/build && cmake --build ../libcariboulite/build -j2
 make CARIBOULITE_BUILD=../libcariboulite/build          # or build-aarch64 when cross built
 sudo make install                                       # or run with SOAPY_SDR_PLUGIN_PATH=<this>/build
+
+# from the host (see ../../AGENTS.md), the module lands in release/:
+cd ../.. && make libSoapyCariboulite.so                 # SOAPY=0 skips it in 'make'
+
+# release/ then doubles as the plugin directory ('make' stages a launcher there):
+cd release && ./launch_soapy_server.sh
 ```
+
+The module carries a `'$ORIGIN'` RUNPATH (`RPATH=` to change, `RPATH=` empty to drop),
+so the libraries it needs resolve from its own directory: `release/` is a self-contained
+`SOAPY_SDR_PLUGIN_PATH`.
+
+The cross build compiles with the host's glibc/libstdc++ headers, which are newer than
+the Pi's. The sources therefore parse integers by hand instead of `atoi`/`strtol`/`sscanf`
+(glibc >= 2.38 redirects them to the C23 `__isoc23_*` symbols) and stay away from
+`<iostream>`/`<sstream>` (libstdc++ >= 14 needs `ios_base_library_init` at load time).
+Those symbols do not exist on the target, and the module would fail to `dlopen()`.
 
 ## The optional iir1 dependency (`USE_IIR`)
 

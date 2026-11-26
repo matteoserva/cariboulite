@@ -13,6 +13,29 @@
 #define USE_ASYNC_BLOCK_READS           ( true )
 
 //=================================================================
+// native <-> stream format conversions, see the NATIVE_FULL_SCALE comment
+static inline int16_t native_clamp(const float v)
+{
+    if (v >= 32767.0f) return 32767;
+    if (v <= -32768.0f) return (int16_t)-32768;
+    return (int16_t)lrintf(v);
+}
+
+static inline int16_t native_clamp(const double v)
+{
+    if (v >= 32767.0) return 32767;
+    if (v <= -32768.0) return (int16_t)-32768;
+    return (int16_t)lrint(v);
+}
+
+static inline int16_t native_from_float(const float v) { return native_clamp(v * (float)NATIVE_FULL_SCALE); }
+static inline int16_t native_from_double(const double v) { return native_clamp(v * NATIVE_FULL_SCALE); }
+static inline int16_t native_from_int8(const int8_t v) { return (int16_t)((int)v << NATIVE_INT8_SHIFT); }
+static inline float float_from_native(const int16_t v) { return (float)v / (float)NATIVE_FULL_SCALE; }
+static inline double double_from_native(const int16_t v) { return (double)v / NATIVE_FULL_SCALE; }
+static inline int8_t int8_from_native(const int16_t v) { return (int8_t)(v >> NATIVE_INT8_SHIFT); }
+
+//=================================================================
 void ReaderThread(SoapySDR::Stream* stream)
 {
 #if USE_ASYNC
@@ -199,12 +222,11 @@ int SoapySDR::Stream::WriteSamples(cariboulite_sample_complex_int16* buffer, siz
 int SoapySDR::Stream::WriteSamples(sample_complex_float* buffer, size_t num_elements, long timeout_us)
 {
     num_elements = num_elements > mtu_size ? mtu_size : num_elements;
-    float max_val = 4096.0;
 
     for (size_t i = 0; i < num_elements; i++)
     {
-        interm_native_buffer2[i].i = (int16_t)(buffer[i].i * max_val);
-        interm_native_buffer2[i].q = (int16_t)(buffer[i].q * max_val);
+        interm_native_buffer2[i].i = native_from_float(buffer[i].i);
+        interm_native_buffer2[i].q = native_from_float(buffer[i].q);
 
     }
 
@@ -215,12 +237,11 @@ int SoapySDR::Stream::WriteSamples(sample_complex_float* buffer, size_t num_elem
 int SoapySDR::Stream::WriteSamples(sample_complex_double* buffer, size_t num_elements, long timeout_us)
 {
     num_elements = num_elements > mtu_size ? mtu_size : num_elements;
-    double max_val = 4096.0;
 
     for (size_t i = 0; i < num_elements; i++)
     {
-        interm_native_buffer2[i].i = (int16_t)(buffer[i].i * max_val);
-        interm_native_buffer2[i].q = (int16_t)(buffer[i].q * max_val);
+        interm_native_buffer2[i].i = native_from_double(buffer[i].i);
+        interm_native_buffer2[i].q = native_from_double(buffer[i].q);
 
     }
 
@@ -235,8 +256,8 @@ int SoapySDR::Stream::WriteSamples(sample_complex_int8* buffer, size_t num_eleme
 
     for (size_t i = 0; i < num_elements; i++)
     {
-        interm_native_buffer2[i].i = ((int16_t)(buffer[i].i)) << 5;
-        interm_native_buffer2[i].q = ((int16_t)(buffer[i].q)) << 5;
+        interm_native_buffer2[i].i = native_from_int8(buffer[i].i);
+        interm_native_buffer2[i].q = native_from_int8(buffer[i].q);
 
     }
 
@@ -292,8 +313,8 @@ int SoapySDR::Stream::ReadSamples(cariboulite_sample_complex_int16* buffer, size
 	{
 		for (int i = 0; i < res; i++)
 		{
-			buffer[i].i = (int16_t)filter_i->filter((float)buffer[i].i);
-			buffer[i].q = (int16_t)filter_q->filter((float)buffer[i].q);
+			buffer[i].i = native_clamp(filter_i->filter((float)buffer[i].i));
+			buffer[i].q = native_clamp(filter_q->filter((float)buffer[i].q));
 		}
 	}
 
@@ -312,12 +333,10 @@ int SoapySDR::Stream::ReadSamples(sample_complex_float* buffer, size_t num_eleme
         return res;
     }
 
-    float max_val = 4096.0f;
-
     for (int i = 0; i < res; i++)
     {
-        buffer[i].i = (float)(interm_native_buffer2[i].i) / max_val;
-        buffer[i].q = (float)(interm_native_buffer2[i].q) / max_val;
+        buffer[i].i = float_from_native(interm_native_buffer2[i].i);
+        buffer[i].q = float_from_native(interm_native_buffer2[i].q);
     }
     return res;
 }
@@ -334,12 +353,10 @@ int SoapySDR::Stream::ReadSamples(sample_complex_double* buffer, size_t num_elem
         return res;
     }
 
-    double max_val = 4096.0;
-
     for (int i = 0; i < res; i++)
     {
-        buffer[i].i = (double)(interm_native_buffer2[i].i) / max_val;
-        buffer[i].q = (double)(interm_native_buffer2[i].q) / max_val;
+        buffer[i].i = double_from_native(interm_native_buffer2[i].i);
+        buffer[i].q = double_from_native(interm_native_buffer2[i].q);
     }
 
     return res;
@@ -359,8 +376,8 @@ int SoapySDR::Stream::ReadSamples(sample_complex_int8* buffer, size_t num_elemen
 
     for (int i = 0; i < res; i++)
     {
-        buffer[i].i = (int8_t)((interm_native_buffer2[i].i >> 5)&0x00FF);
-        buffer[i].q = (int8_t)((interm_native_buffer2[i].q >> 5)&0x00FF);
+        buffer[i].i = int8_from_native(interm_native_buffer2[i].i);
+        buffer[i].q = int8_from_native(interm_native_buffer2[i].q);
     }
 
     return res;

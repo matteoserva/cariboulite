@@ -59,55 +59,6 @@ set_target_properties(cariboulite_shared PROPERTIES OUTPUT_NAME cariboulite)
 
 
 
-#--------------------------------------
-# create the Soapy shared object
-#--------------------------------------
-find_package(SoapySDR CONFIG)
-if (NOT SoapySDR_FOUND)
-    message(WARNING "SoapySDR development files not found - skipping support")
-    return()
-endif ()
-
-if(CMAKE_COMPILER_IS_GNUCXX)
-    include(CheckCXXCompilerFlag)
-    CHECK_CXX_COMPILER_FLAG("-std=c++11" HAS_STD_CXX11)
-    if(HAS_STD_CXX11)
-        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++11 -O3")
-    else(HAS_STD_CXX11)
-        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++0x -O3")
-    endif()
-    #Thread support enabled (not the same as -lpthread)
-    list(APPEND SOAPY_CARIBOULITE_LIBRARIES)
-    add_definitions(-Wno-unused-parameter -Wno-missing-field-initializers -Wno-parentheses -Wno-psabi)
-endif(CMAKE_COMPILER_IS_GNUCXX)
-
-execute_process (
-    COMMAND bash -c "SoapySDRUtil --info | grep 'Search path' | cut -d':' -f2 | xargs | cut -d' ' -f1 | xargs"
-    OUTPUT_VARIABLE SOAPY_DEST
-)
-string(STRIP ${SOAPY_DEST} SOAPY_DEST)
-
-execute_process (
-    COMMAND bash -c "SoapySDRUtil --info | grep 'Search path' | cut -d':' -f2 | xargs | cut -d' ' -f1 | awk -F '/lib/' '{print $1}' | xargs"
-    OUTPUT_VARIABLE BIN_DEST
-)
-string(STRIP ${BIN_DEST} BIN_DEST)
-
-SOAPY_SDR_MODULE_UTIL(
-    TARGET SoapyCariboulite
-    SOURCES
-        src/soapy_api/SoapyCariboulite.cpp
-        src/soapy_api/Cariboulite.cpp
-        src/soapy_api/Cariboulite.hpp
-        src/soapy_api/CaribouliteStreamFunctions.cpp
-        src/soapy_api/CaribouliteStream.cpp
-        src/soapy_api/CaribouliteSession.cpp
-        src/soapy_api/CaribouliteSensors.cpp
-    LIBRARIES cariboulite iir
-    DESTINATION ${SOAPY_DEST}
-    PREFIX ""
-)
-
 # ----------------------------------
 # TESTS - source files for the tests
 # ----------------------------------
@@ -133,6 +84,17 @@ set_target_properties( fpgacomm PROPERTIES RUNTIME_OUTPUT_DIRECTORY test)
 # ------------
 # INSTALLATION
 # ------------
+
+# install prefix taken from the SoapySDR installation, when present, so the
+# library ends up where SoapySDR modules / gr-caribouLite look for it
+execute_process (
+    COMMAND bash -c "SoapySDRUtil --info | grep 'Search path' | cut -d':' -f2 | xargs | cut -d' ' -f1 | awk -F '/lib/' '{print $1}' | xargs"
+    OUTPUT_VARIABLE BIN_DEST
+)
+string(STRIP ${BIN_DEST} BIN_DEST)
+if (BIN_DEST STREQUAL "")
+    set(BIN_DEST ${CMAKE_INSTALL_PREFIX})
+endif ()
 
 install(TARGETS cariboulite 
         LIBRARY DESTINATION ${BIN_DEST}/lib/

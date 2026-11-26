@@ -23,6 +23,12 @@
 
 #define DIG_FILT_ORDER		6
 
+/* the native stream format is a pair of full range int16_t samples whose 3
+ * least significant bits are always zero (see firmware/doc/DATA_FORMAT.md),
+ * so one full scale sample is 32768 counts */
+#define NATIVE_FULL_SCALE		(32768.0)
+#define NATIVE_INT8_SHIFT		(8)
+
 #pragma pack(1)
 // associated with CS8 - total 2 bytes / element
 typedef struct
@@ -30,13 +36,6 @@ typedef struct
 	int8_t i;                       // LSB
 	int8_t q;                       // MSB
 } sample_complex_int8;
-
-// associated with CS12 - total 3 bytes / element
-typedef struct
-{
-	int16_t i :12;                  // LSB
-	int16_t q :12;                  // MSB
-} sample_complex_int12;
 
 // associated with CS32 - total 8 bytes / element
 typedef struct

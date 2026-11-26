@@ -30,7 +30,7 @@ std::vector<std::string> Cariboulite::getStreamFormats(const int direction, cons
 */
 std::string Cariboulite::getNativeStreamFormat(const int direction, const size_t channel, double &fullScale) const
 {
-    fullScale = (double)((1<<12)-1);
+    fullScale = NATIVE_FULL_SCALE;
     return SOAPY_SDR_CS16;
 }
 

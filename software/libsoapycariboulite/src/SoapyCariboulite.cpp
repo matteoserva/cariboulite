@@ -70,20 +70,28 @@ SoapySDR::KwargsList findCariboulite(const SoapySDR::Kwargs &args)
         }
     }
    
+	// keys carrying an empty value are not a filter: clients like SoapyRemote
+	// pass them around, so only non-empty values select a device
+	auto argRequested = [&args](const char *key) -> bool
+	{
+		std::map<std::string, std::string>::const_iterator it = args.find(key);
+		return (it != args.end()) && !it->second.empty();
+	};
+
 	// no filterring specified, return all results
-    if (args.count("serial") == 0 && 
-		args.count("label") == 0 && 
-		args.count("device_id") == 0 &&
-		args.count("channel") == 0) return results;
+    if (!argRequested("serial") &&
+		!argRequested("label") &&
+		!argRequested("device_id") &&
+		!argRequested("channel")) return results;
 
 	// filter the return according to the "serial" or "label" or "device_id"
     std::vector<SoapySDR::Kwargs> filteredResults;
 
 	// requested device number (devNum)
-    int req_dev_num = 			args.count("device_id") == 0 	? -1 : atoi(args.at("device_id").c_str());
-	std::string req_serial = 	args.count("serial") == 0 		? "" : args.at("serial");
-	std::string req_label = 	args.count("label") == 0		? "" : args.at("label");
-	std::string req_channel = 	args.count("channel") == 0		? "" : args.at("channel");
+    int req_dev_num = 			argRequested("device_id") ? atoi(args.at("device_id").c_str()) : -1;
+	std::string req_serial = 	argRequested("serial") 	? args.at("serial") : "";
+	std::string req_label = 	argRequested("label") 	? args.at("label") : "";
+	std::string req_channel = 	argRequested("channel") 	? args.at("channel") : "";
 
 	// search for the requested devNum within the un-filterred results
     for (size_t i = 0; i < results.size(); i++)
@@ -94,10 +102,10 @@ SoapySDR::KwargsList findCariboulite(const SoapySDR::Kwargs &args)
 		std::string curLabel = curArgs.at("label");
 		std::string curChannel = curArgs.at("channel");
 		
-		if (curDevNum == req_dev_num ||
-			!curSerial.compare(req_serial) ||
-			!curLabel.compare(req_label) ||
-			!curChannel.compare(req_channel))
+		if ((req_dev_num >= 0 && curDevNum == req_dev_num) ||
+			(!req_serial.empty() && curSerial == req_serial) ||
+			(!req_label.empty() && curLabel == req_label) ||
+			(!req_channel.empty() && curChannel == req_channel))
 		{
 			filteredResults.push_back(curArgs);
 		}

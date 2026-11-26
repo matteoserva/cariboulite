@@ -254,6 +254,7 @@ void Cariboulite::setSampleRate( const int direction, const size_t channel, cons
     if (direction == SOAPY_SDR_RX)
     {
         cariboulite_radio_set_rx_samp_cutoff((cariboulite_radio_state_st*)radio, fs, rx_cuttof);
+        stream->setFilterSampleRate((float)rate);
     }
     else if (direction == SOAPY_SDR_TX)
     {
@@ -391,7 +392,15 @@ void Cariboulite::setBandwidth( const int direction, const size_t channel, const
 
     if (direction == SOAPY_SDR_RX)
     {
-		if (modem_bw < (160000*BW_SHIFT_FACT) )
+        // bw<=0 is "auto": follow the sample rate, no digital filtering
+        if (modem_bw <= 0)
+        {
+            float rate_hz = 4e6;
+            cariboulite_radio_get_rx_sample_rate_flt(radio, &rate_hz);
+            modem_bw = (double)rate_hz;
+            stream->setDigitalFilter(SoapySDR::Stream::DigitalFilter_None);
+        }
+		else if (modem_bw < (160000*BW_SHIFT_FACT) )
 		{
 			modem_bw = 160000*BW_SHIFT_FACT;
 			if (bw <= 20000.0f) stream->setDigitalFilter(SoapySDR::Stream::DigitalFilter_20KHz);

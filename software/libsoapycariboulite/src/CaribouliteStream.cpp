@@ -82,6 +82,9 @@ SoapySDR::Stream::Stream(cariboulite_radio_state_st *radio)
     interm_native_meta = NULL;
     filter_i = NULL;
 	filter_q = NULL;
+    stream_active = 0;
+    read_err_logged = 0;
+    stall_ms = 0;
     
     // stream init
     this->radio = radio;
@@ -105,14 +108,9 @@ SoapySDR::Stream::Stream(cariboulite_radio_state_st *radio)
     interm_native_meta = new cariboulite_sample_meta[mtu_size];
     
 	filterType = DigitalFilter_None;
-	filt20_i.setup(4e6, 20e3/2);
-	filt50_i.setup(4e6, 50e3/2);
-	filt100_i.setup(4e6, 100e3/2);
+	// digital filters are designed on selection, at the current sample rate
+	filter_fs = 4e6;
 
-	filt20_q.setup(4e6, 20e3/2);
-	filt50_q.setup(4e6, 50e3/2);
-	filt100_q.setup(4e6, 100e3/2);
-    
     #if USE_ASYNC
         reader_thread_running = 1;
         stream_active = 0;
@@ -149,18 +147,45 @@ size_t SoapySDR::Stream::getMTUSizeElements(void)
 //=================================================================
 void SoapySDR::Stream::setDigitalFilter(DigitalFilterType type)
 {
+	float cutoff_hz = 0;
+
 	switch (type)
 	{
-		case DigitalFilter_20KHz: filter_i = &filt20_i; filter_q = &filt20_q; break;
-		case DigitalFilter_50KHz: filter_i = &filt50_i; filter_q = &filt50_q; break;
-		case DigitalFilter_100KHz: filter_i = &filt100_i; filter_q = &filt100_q; break;
+		case DigitalFilter_20KHz: cutoff_hz = 10e3; filter_i = &filt20_i; filter_q = &filt20_q; break;
+		case DigitalFilter_50KHz: cutoff_hz = 25e3; filter_i = &filt50_i; filter_q = &filt50_q; break;
+		case DigitalFilter_100KHz: cutoff_hz = 50e3; filter_i = &filt100_i; filter_q = &filt100_q; break;
+		case DigitalFilter_200KHz: cutoff_hz = 100e3; filter_i = &filt200_i; filter_q = &filt200_q; break;
 		case DigitalFilter_None:
-		default: 
+		default:
+			filterType = DigitalFilter_None;
 			filter_i = NULL;
 			filter_q = NULL;
-			break;
+			return;
 	}
+
+	// the cutoff is half the nominal bandwidth of the selected filter
+	filter_i->setup(filter_fs, cutoff_hz);
+	filter_q->setup(filter_fs, cutoff_hz);
+	filter_i->reset();
+	filter_q->reset();
 	filterType = type;
+}
+
+//=================================================================
+long SoapySDR::Stream::stallMsLeft()
+{
+    if (stall_ms <= 0) return 0;
+    auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - stall_ts).count();
+    return (elapsed >= stall_ms) ? 0 : (long)(stall_ms - elapsed);
+}
+
+//=================================================================
+void SoapySDR::Stream::setFilterSampleRate(float sample_rate)
+{
+    if (sample_rate <= 0) return;
+    filter_fs = sample_rate;
+    setDigitalFilter(filterType);
 }
 
 
@@ -288,13 +313,20 @@ int SoapySDR::Stream::Read(cariboulite_sample_complex_int16 *buffer, size_t num_
         {
             if (ret == -1)
             {
-                printf("reader thread failed to read SMI!\n");
-                ret = 0;
+                if (!read_err_logged)
+                {
+                    read_err_logged = 1;
+                    SoapySDR_logf(SOAPY_SDR_ERROR, "SMI read failed: the rx transfer is not running");
+                }
+                // back off instead of hammering the device while the transfer is gone
+                stall_ms = stall_ms ? (stall_ms < 1000 ? stall_ms * 2 : 1000) : 100;
+                stall_ts = std::chrono::steady_clock::now();
             }
             // a special case for debug streams which are not
             // taken care of in the soapy front-end (ret = -2)
-            ret = 0;
+            return (ret == -2) ? 0 : SOAPY_SDR_TIMEOUT;
         }
+        stall_ms = 0;
         return ret;
     #endif //USE_ASYNC
 }

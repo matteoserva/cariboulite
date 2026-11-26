@@ -32,6 +32,7 @@ public:
         static sys_st sys;
         static std::mutex sessionMutex;
         static size_t sessionCount;
+        static size_t activeStreams;
 };
 
 /***********************************************************************

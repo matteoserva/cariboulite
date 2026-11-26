@@ -5,6 +5,7 @@
 #include <SoapySDR/Formats.hpp>
 #include <stdexcept>
 #include <thread>
+#include <chrono>
 #include <mutex>
 #include <atomic>
 #include <condition_variable>
@@ -102,6 +103,8 @@ public:
 	cariboulite_channel_dir_en getInnerStreamType(void);
     void setInnerStreamType(cariboulite_channel_dir_en dir);
 	void setDigitalFilter(DigitalFilterType type);
+	void setFilterSampleRate(float sample_rate);
+	long stallMsLeft();
 	int setFormat(const std::string &fmt);
 	inline int readerThreadRunning() {return reader_thread_running;}
     void activateStream(int active) {stream_active = active;}
@@ -127,6 +130,12 @@ public:
 	Iir::Butterworth::LowPass<DIG_FILT_ORDER> filt50_q;
 	Iir::Butterworth::LowPass<DIG_FILT_ORDER> filt100_i;
 	Iir::Butterworth::LowPass<DIG_FILT_ORDER> filt100_q;
+	Iir::Butterworth::LowPass<DIG_FILT_ORDER> filt200_i;
+	Iir::Butterworth::LowPass<DIG_FILT_ORDER> filt200_q;
+	float filter_fs;
+	int read_err_logged;
+	int stall_ms;
+	std::chrono::steady_clock::time_point stall_ts;
 
 public:
 	size_t getMTUSizeElements(void);

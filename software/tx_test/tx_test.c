@@ -3,9 +3,8 @@
  *
  * Built as a self-contained tool (the needed C part of libcariboulite is
  * compiled from the source tree). Note:
- *   - NO FPGA programming: the tool assumes the FPGA is already
- *     configured and verifies it through the ICE40 CDONE pin before
- *     doing anything (use the flash_fpga tool to program it).
+ *   - it only drives the stream API: the device itself has to be up and
+ *     running already, this tool never configures it.
  *
  * Streamed samples come either from a binary complex int16 I/Q file
  * given as argument (default) or from an internally generated test
@@ -33,7 +32,6 @@
 #include "cariboulite.h"
 #include "cariboulite_config_default.h"
 #include "hat/hat.h"
-#include "io_utils/io_utils.h"
 
 #include <stdio.h>
 #include <signal.h>
@@ -169,7 +167,7 @@ static void init_program_state(void)
 static void usage(void)
 {
 	fprintf(stderr,
-		"CaribouLite TX test streamer (no FPGA programming)\n\n"
+		"CaribouLite TX test streamer\n\n"
 		"Usage:\t-c the TX channel to use (0: low, 1: high)\n"
 		"\t-f frequency [Hz]\n"
 		"\t[-r sample rate (default: 4000000)]\n"
@@ -193,39 +191,16 @@ static void usage(void)
 		"Statistics are printed once per second to stderr, mirroring rx_test:\n"
 		"\t[TX] ch 1 |  3.99 MSPS ( 100%% of 4.00) | sent 4000000 | rms  -21.4 dBFS |\n"
 		"\tpeak 22480 | dc    +3.1/   -1.8 | power   0 dBm | state 4, irq 20 (ready 1,\n"
-		"\ttrx_err 0, iq_sync ok), pll locked, fpga err 08 | short blocks 0, timeouts 0\n"
+		"\ttrx_err 0, iq_sync ok), pll locked, dev err 08 | short blocks 0, timeouts 0\n"
 		"MSPS is the rate the driver actually accepted; 'of' compares it with the\n"
 		"modem's own TX sample rate (under 90%%: the input cannot keep up and the TX\n"
 		"fifo starves, over 100%% in the first window: the driver fifo is filling up).\n"
 		"'sent' is the running total of samples handed to the driver.\n\n"
-		"The FPGA must already be programmed - use flash_fpga if needed.\n");
+		"The device must already be up and running.\n");
 	exit(1);
 }
 
 //=======================================================================
-/*
- * Non-invasive "is the FPGA up" check: the ICE40 CDONE pin is high only
- * when configuration is complete and the core is running. Checked before
- * cariboulite_init() on purpose - the library init would otherwise
- * program a built-in blob into an unconfigured FPGA, and this tool
- * must never flash.
- */
-static int fpga_check_programmed(void)
-{
-	int cdone = 0;
-
-	if (io_utils_setup() < 0)
-	{
-		ZF_LOGE("io_utils setup failed - is the CaribouLite HAT present?");
-		return -1;
-	}
-	io_utils_setup_gpio(CARIBOULITE_FPGA_CDONE, io_utils_dir_input, io_utils_pull_up);
-	cdone = io_utils_read_gpio(CARIBOULITE_FPGA_CDONE);
-	io_utils_cleanup();
-
-	return cdone;
-}
-
 //=================================================
 /*
  * NBFM (-t 2) generator. Deliberately dumb, it is only a test signal:
@@ -432,10 +407,10 @@ static double stats_dbfs(const stats_st *st)
 
 //=================================================
 /*
- * Modem / FPGA status. Carries the flags the old cariboulite_radio_debug()
+ * Modem / device status. Carries the flags the old cariboulite_radio_debug()
  * dump used to show: the modem state, its MAIN1 irq status (including the
- * I/Q interface sync-fail bit, the one that says whether the IQ link to the
- * FPGA is in step) and the FPGA error word.
+ * I/Q interface sync-fail bit, the one that says whether the IQ link is in
+ * step) and the device error map.
  */
 typedef struct
 {
@@ -445,7 +420,7 @@ typedef struct
     int trx_error;
     int iq_sync_fail;
     int pll_locked;
-    uint8_t fpga_err;
+    uint8_t dev_err;
 } hw_status_st;
 
 //=================================================
@@ -466,16 +441,16 @@ static void hw_status_read(hw_status_st *st)
     }
     cariboulite_radio_get_mod_state(state.radio, &st->state);
     st->pll_locked = cariboulite_radio_wait_modem_lock(state.radio, 0);
-    caribou_fpga_get_debug(&state.radio->sys->fpga, &st->fpga_err);
+    cariboulite_radio_get_error_state(state.radio, &st->dev_err);
 }
 
 //=================================================
 static void hw_status_str(const hw_status_st *st, char *dst, size_t len)
 {
-    snprintf(dst, len, "state %d, irq %02X (ready %d, trx_err %d, iq_sync %s), pll %s, fpga err %02X",
+    snprintf(dst, len, "state %d, irq %02X (ready %d, trx_err %d, iq_sync %s), pll %s, dev err %02X",
              (int) st->state, st->irq, st->trx_ready, st->trx_error,
              st->iq_sync_fail ? "FAIL" : "ok", st->pll_locked ? "locked" : "UNLOCKED",
-             st->fpga_err);
+             st->dev_err);
 }
 
 //=================================================
@@ -565,15 +540,6 @@ int main(int argc, char *argv[])
         return 0;
     }
 
-    // Make sure the FPGA is up BEFORE any driver init - this tool
-    // never programs the FPGA, it only refuses to run without one.
-    //-------------------------------------
-    if (fpga_check_programmed() != 1)
-    {
-        ZF_LOGE("FPGA is not programmed (CDONE low) - run the flash_fpga tool first");
-        return -1;
-    }
-
     // Init the program
     //-------------------------------------
     if (cariboulite_init(false, cariboulite_log_level_verbose) != 0)
@@ -648,7 +614,7 @@ int main(int argc, char *argv[])
 
     // read back what the hardware ended up with; the getters are the only
     // truth about the modem's TX sample rate, so they run before the stream
-    // is up (one of them rewrites the FPGA sample gap register)
+    // is up (one of them rewrites the device sample gap register)
     {
         double act_freq = 0, lo_freq = 0, if_freq = 0;
         float act_bw = 0;

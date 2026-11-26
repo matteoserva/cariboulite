@@ -34,7 +34,9 @@
 #   - top.bin needs yosys, nextpnr-ice40, icepack on the host.
 #   - software/libcariboulite/src/cariboulite_fpga_firmware.h is generated (it is
 #     not in git): 'make firmware_header' blobs top.bin into that header, which
-#     libcariboulite's cariboulite_setup.c includes. tx_test/rx_test depend on it.
+#     libcariboulite's cariboulite_setup.c includes. Only the libcariboulite
+#     build embeds it (CARIBOULITE_EMBED_FIRMWARE); the standalone tools compile
+#     that same file without the image and never wait for the FPGA build.
 #   - the driver needs gcc-aarch64-linux-gnu and the target kernel headers;
 #     scripts/build-driver.sh auto-fetches them from the target (pi@sdrpy)
 #     into rpi-sysroot/ on first use. Pass F=1 / FETCH=1 to force a re-fetch.
@@ -112,22 +114,21 @@ firmware:
 flash_fpga:
 	$(SCRIPTS)/build-standalone.sh flash_fpga
 
-# cariboulite_setup.c (compiled into tx_test) includes the generated blob header,
-# so top.bin has to be turned into it before this build starts.
 firmware_header: firmware
 	$(MAKE) -C firmware build
 
-tx_test:
+# all three tools run build-standalone.sh, which holds an exclusive lock:
+# chain them so a parallel 'make -j' stays safe
+tx_test: | flash_fpga
 	$(SCRIPTS)/build-standalone.sh tx_test
 
-# same generated-header dependency as tx_test (cariboulite_setup.c).
-rx_test:
+rx_test: | tx_test
 	$(SCRIPTS)/build-standalone.sh rx_test
 
 # shared + static libcariboulite; only libcariboulite.so + the public headers
-# are staged into release/. cariboulite_setup.c includes the generated blob
-# header, like tx_test.
-libcariboulite:
+# are staged into release/. It is the only consumer of the generated device
+# image header (cariboulite_setup.c), so it waits for firmware_header.
+libcariboulite: | firmware_header
 	$(SCRIPTS)/build-libcariboulite.sh --prefix $(RELEASE_DIR)
 
 # the SoapySDR module: built against the SoapySDR dev files mirrored from the
@@ -154,6 +155,8 @@ clean:
 	-$(SCRIPTS)/build-soapycariboulite.sh --clean
 	@echo "==> cleaning driver"
 	-$(SCRIPTS)/build-driver.sh --clean
+	@echo "==> removing the generated device image header"
+	@rm -f software/libcariboulite/src/cariboulite_fpga_firmware.h
 	@echo "==> removing $(RELEASE_DIR)"
 	@rm -rf $(RELEASE_DIR)
 

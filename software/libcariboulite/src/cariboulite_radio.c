@@ -127,6 +127,14 @@ int cariboulite_radio_get_mod_state (cariboulite_radio_state_st* radio, cariboul
 }
 
 //=========================================================================
+int cariboulite_radio_get_error_state (cariboulite_radio_state_st* radio, uint8_t *err_map)
+{
+    if (!err_map) return 0;
+
+    return caribou_fpga_get_debug(&radio->sys->fpga, err_map);
+}
+
+//=========================================================================
 int cariboulite_radio_get_mod_intertupts (cariboulite_radio_state_st* radio, cariboulite_radio_irq_st **irq_table)
 {
 	at86rf215_irq_st irq = {0};

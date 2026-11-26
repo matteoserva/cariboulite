@@ -3,9 +3,8 @@
  *
  * The receive-side twin of tx_test. Built as a self-contained tool (the
  * needed C part of libcariboulite is compiled from the source tree). Note:
- *   - NO FPGA programming: the tool assumes the FPGA is already
- *     configured and verifies it through the ICE40 CDONE pin before
- *     doing anything (use the flash_fpga tool to program it).
+ *   - it only drives the stream API: the device itself has to be up and
+ *     running already, this tool never configures it.
  *   - received samples go OUT to the binary complex int16 interleaved
  *     I/Q file given as the positional argument, or to stdout when that
  *     argument is '-' (the default) - the exact mirror of tx_test taking
@@ -35,7 +34,6 @@
 #include "cariboulite.h"
 #include "cariboulite_config_default.h"
 #include "hat/hat.h"
-#include "io_utils/io_utils.h"
 
 #include <stdio.h>
 #include <signal.h>
@@ -48,7 +46,7 @@
 //=======================================================================
 // INTERNAL VARIABLES AND DEFINITIONS
 
-/* The firmware delivers full range int16_t samples, so the full-scale
+/* The device delivers full range int16_t samples, so the full-scale
  * reference of a sample value is 32768 counts. */
 #define RX_FULL_SCALE       (32768.0)
 
@@ -185,7 +183,7 @@ static void init_program_state(void)
 static void usage(void)
 {
 	fprintf(stderr,
-		"CaribouLite RX test streamer (no FPGA programming)\n\n"
+		"CaribouLite RX test streamer\n\n"
 		"Usage:\t-c the RX channel to use (0: low, 1: high)\n"
 		"\t-f frequency [Hz]\n"
 		"\t[-r sample rate [Hz] (default: 4000000; the modem only runs at 4M, 2M,\n"
@@ -214,34 +212,11 @@ static void usage(void)
 		"\t\trx_test -f 915e6 -n 40000 -t 2\n\n"
 		"RX and TX are half-duplex: do not run rx_test and tx_test at the\n"
 		"same time - capture to a file, then replay it with tx_test.\n"
-		"The FPGA must already be programmed - use flash_fpga if needed.\n");
+		"The device must already be up and running.\n");
 	exit(1);
 }
 
 //=======================================================================
-/*
- * Non-invasive "is the FPGA up" check: the ICE40 CDONE pin is high only
- * when configuration is complete and the core is running. Checked before
- * cariboulite_init() on purpose - the library init would otherwise
- * program a built-in blob into an unconfigured FPGA, and this tool
- * must never flash.
- */
-static int fpga_check_programmed(void)
-{
-	int cdone = 0;
-
-	if (io_utils_setup() < 0)
-	{
-		ZF_LOGE("io_utils setup failed - is the CaribouLite HAT present?");
-		return -1;
-	}
-	io_utils_setup_gpio(CARIBOULITE_FPGA_CDONE, io_utils_dir_input, io_utils_pull_up);
-	cdone = io_utils_read_gpio(CARIBOULITE_FPGA_CDONE);
-	io_utils_cleanup();
-
-	return cdone;
-}
-
 //=======================================================================
 static int check_inputs(void)
 {
@@ -514,15 +489,6 @@ int main(int argc, char *argv[])
     if (analyze_arguments(argc, argv) != 0)
     {
         return 0;
-    }
-
-    // Make sure the FPGA is up BEFORE any driver init - this tool
-    // never programs the FPGA, it only refuses to run without one.
-    //-------------------------------------
-    if (fpga_check_programmed() != 1)
-    {
-        ZF_LOGE("FPGA is not programmed (CDONE low) - run the flash_fpga tool first");
-        return -1;
     }
 
     // Init the program

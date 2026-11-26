@@ -18,6 +18,11 @@ include_directories(./src)
 include_directories(${PROJECT_SOURCE_DIR}/src)
 add_compile_options(-Wall -Wextra -Wno-unused-variable -Wno-missing-braces)
 
+# cariboulite_setup.c embeds the generated device image in this build only.
+# Clients that compile the library sources themselves (tx_test, rx_test) leave
+# it undefined and then rely on the device already running.
+add_compile_definitions(CARIBOULITE_EMBED_FIRMWARE)
+
 # ------------------------------------
 # MAIN - Source files for main library
 # ------------------------------------

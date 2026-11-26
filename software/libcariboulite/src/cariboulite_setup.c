@@ -14,7 +14,9 @@
 
 #include "cariboulite_setup.h"
 #include "cariboulite_events.h"
+#ifdef CARIBOULITE_EMBED_FIRMWARE
 #include "cariboulite_fpga_firmware.h"
+#endif
 
 
 // Global system object for signals
@@ -260,7 +262,17 @@ int cariboulite_configure_fpga (sys_st* sys, cariboulite_firmware_source_en src,
 		break;
 
 		case cariboulite_firmware_source_blob:
+#ifndef CARIBOULITE_EMBED_FIRMWARE
+			// this build ships no image: the device logic must already be up
+			caribou_fpga_get_status(&sys->fpga, NULL);
+			if (sys->force_fpga_reprogramming || sys->fpga.status != caribou_fpga_status_operational)
+			{
+				ZF_LOGE("device logic is not running, and this build ships no firmware image");
+				ret = -1;
+			}
+#else
 			ret = caribou_fpga_program_to_fpga(&sys->fpga, cariboulite_firmware, sizeof(cariboulite_firmware), sys->force_fpga_reprogramming);
+#endif
 		break;
 
 		default:

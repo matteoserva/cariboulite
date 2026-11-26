@@ -81,11 +81,11 @@ flash_fpga:
 firmware_header: firmware
 	$(MAKE) -C firmware build
 
-tx_test: firmware_header
+tx_test:
 	$(SCRIPTS)/build-standalone.sh tx_test
 
 # same generated-header dependency as tx_test (cariboulite_setup.c).
-rx_test: firmware_header
+rx_test:
 	$(SCRIPTS)/build-standalone.sh rx_test
 
 driver:

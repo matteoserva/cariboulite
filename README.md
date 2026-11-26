@@ -28,6 +28,7 @@ Artifacts generated in release/:
 - fpga bitstream
 - kernel module
 - sample software
+- libcariboulite.so + release/include/ (the C/C++ API library and its headers)
 - utility scripts
 
 **1. Program the FPGA** (required once per power cycle / after a new bitstream -

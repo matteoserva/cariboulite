@@ -54,13 +54,11 @@ add_subdirectory(src/zf_log EXCLUDE_FROM_ALL)
 
 # Create the library cariboulite
 add_library(cariboulite STATIC ${SOURCES_LIB} ${SOURCES_CPP_LIB})
-target_link_libraries(cariboulite PRIVATE ${TARGET_LINK_LIBS})                                                                  
-set_target_properties(cariboulite PROPERTIES PUBLIC_HEADER "src/cariboulite.h;src/cariboulite_radio.h;src/CaribouLite.hpp")
+target_link_libraries(cariboulite PRIVATE ${TARGET_LINK_LIBS})                                                                 
 set_target_properties(cariboulite PROPERTIES OUTPUT_NAME cariboulite)
 
 add_library(cariboulite_shared SHARED ${SOURCES_LIB} ${SOURCES_CPP_LIB})
-target_link_libraries(cariboulite_shared PRIVATE ${TARGET_LINK_LIBS})                                                                  
-set_target_properties(cariboulite_shared PROPERTIES PUBLIC_HEADER "src/cariboulite.h;src/cariboulite_radio.h;src/CaribouLite.hpp")
+target_link_libraries(cariboulite_shared PRIVATE ${TARGET_LINK_LIBS})                                                                 
 set_property(TARGET cariboulite_shared PROPERTY POSITION_INDEPENDENT_CODE 1)
 set_target_properties(cariboulite_shared PROPERTIES OUTPUT_NAME cariboulite)
 
@@ -90,36 +88,5 @@ set_target_properties( caribou_programmer PROPERTIES RUNTIME_OUTPUT_DIRECTORY te
 set_target_properties( fpgacomm PROPERTIES RUNTIME_OUTPUT_DIRECTORY test)
 endif (CARIBOULITE_BUILD_APPS)
 
-# ------------
-# INSTALLATION
-# ------------
-
-# Nothing is installed system-wide by default: without an explicit
-# -DCMAKE_INSTALL_PREFIX the artifacts go to the repo release/ folder,
-# which is the same tree the target sees (cariboulite/release/).
-if (CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
-    set(CMAKE_INSTALL_PREFIX "${PROJECT_SOURCE_DIR}/../../release"
-        CACHE PATH "install prefix" FORCE)
-endif ()
-
-install(TARGETS cariboulite
-        LIBRARY DESTINATION lib
-        ARCHIVE DESTINATION lib
-        PUBLIC_HEADER DESTINATION include)
-
-install(TARGETS cariboulite_shared
-        LIBRARY DESTINATION lib
-        ARCHIVE DESTINATION lib
-        PUBLIC_HEADER DESTINATION include)
-
-# generate pc file for pkg-config (prefix is ${pcfiledir} relative, so the
-# file stays valid wherever release/ ends up being placed)
-set(PC_FILE cariboulite)
-configure_file(cariboulite.pc.in
-               cariboulite.pc @ONLY)
-install(FILES ${CMAKE_BINARY_DIR}/cariboulite.pc
-        DESTINATION lib/pkgconfig/)
-
-if (CARIBOULITE_BUILD_APPS)
-    install(TARGETS cariboulite_util DESTINATION bin)
-endif ()
+# No install rules: scripts/build-libcariboulite.sh stages libcariboulite.so and
+# the public headers into release/, everything else stays in this build tree.

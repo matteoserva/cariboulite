@@ -21,6 +21,11 @@
 #   CXX=...             compiler (default g++, or $(CROSS_COMPILE)g++)
 #   CROSS_COMPILE=...   prefix for a cross build
 #   CARIBOULITE_BUILD=  libcariboulite build dir (default ../libcariboulite/build)
+#   USE_IIR=1           build the RX digital filters below the 200 kHz analog
+#                       floor; needs the iir1 library (the vendored
+#                       libcariboulite/src/iir submodule, or a system -liir).
+#                       Off by default: the module then only offers the analog
+#                       bandwidths and links no external DSP library.
 #   MODULE_DIR=         SoapySDR module directory to install into
 #   DESTDIR=            staging root, for packaging
 #   VERSION=            version stamped into the module (shown by SoapySDRUtil)
@@ -38,6 +43,7 @@ CXX           ?= $(CROSS_COMPILE)g++
 LIBCARIBOULITE_SRC   := $(abspath $(CURDIR)/../libcariboulite/src)
 CARIBOULITE_BUILD    ?= $(abspath $(CURDIR)/../libcariboulite/build)
 CARIBOULITE_IIR      := $(CARIBOULITE_BUILD)/src/iir
+USE_IIR              ?= 0
 
 # pkg-config when available, plain -lSoapySDR otherwise
 SOAPY_CFLAGS ?= $(shell pkg-config --cflags SoapySDR 2>/dev/null)
@@ -46,17 +52,25 @@ SOAPY_LIBS   ?= $(shell pkg-config --libs SoapySDR 2>/dev/null || echo -lSoapySD
 MODULE_DIR   ?= $(shell SoapySDRUtil --info 2>/dev/null | awk '/Search path/{print $$3; exit}')
 
 CXXFLAGS ?= -O3 -std=c++11 -fPIC
-INCLUDES  = -I$(SRC_DIR) -I$(LIBCARIBOULITE_SRC) -I$(LIBCARIBOULITE_SRC)/iir $(SOAPY_CFLAGS)
+INCLUDES  = -I$(SRC_DIR) -I$(LIBCARIBOULITE_SRC) $(SOAPY_CFLAGS)
 DEFINES  ?=
 WARN      = -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
             -Wno-parentheses -Wno-psabi -fvisibility=hidden -fvisibility-inlines-hidden
 ALL_CXXFLAGS = $(CXXFLAGS) $(WARN) $(DEFINES) $(INCLUDES)
 
-# libcariboulite.a plus its internal static sub-libraries; iir comes either from
-# the libcariboulite build tree or from the system installation
+# libcariboulite.a plus its internal static sub-libraries; the optional iir1
+# comes either from the libcariboulite build tree or from the system installation
 CARIBOU_AR = $(wildcard $(CARIBOULITE_BUILD)/libcariboulite.a) \
              $(wildcard $(CARIBOULITE_BUILD)/src/*/lib*.a)
+
+ifeq ($(USE_IIR),1)
+IIR_CFLAGS = -DCARIBOULITE_ENABLE_IIR -I$(LIBCARIBOULITE_SRC)/iir
 IIR_LIB    = $(firstword $(wildcard $(CARIBOULITE_IIR)/libiir.a $(CARIBOULITE_IIR)/libiir.so) -liir)
+else
+IIR_CFLAGS =
+IIR_LIB    =
+endif
+ALL_CXXFLAGS += $(IIR_CFLAGS)
 
 LDFLAGS ?=
 LIBS     = -Wl,--start-group $(CARIBOU_AR) $(IIR_LIB) -Wl,--end-group \
@@ -108,6 +122,7 @@ uninstall:
 info:
 	@echo "CXX            = $(CXX)"
 	@echo "ALL_CXXFLAGS   = $(ALL_CXXFLAGS)"
+	@echo "USE_IIR        = $(USE_IIR)"
 	@echo "LIBS           = $(LIBS)"
 	@echo "CARIBOU_AR     = $(CARIBOU_AR)"
 	@echo "IIR_LIB        = $(IIR_LIB)"

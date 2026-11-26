@@ -25,5 +25,5 @@ add_executable(caribou_dump1090
 	cpr.c
 )
 
-target_link_libraries(caribou_dump1090 SoapySDR iir_static)
+target_link_libraries(caribou_dump1090 SoapySDR)
 #install(TARGETS caribou_dump1090 DESTINATION ${CMAKE_INSTALL_BINDIR})

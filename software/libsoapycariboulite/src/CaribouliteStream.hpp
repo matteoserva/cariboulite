@@ -13,7 +13,12 @@
 #include <cstring>
 #include <algorithm>
 #include <atomic>
+
+// the RX digital filters below the 200 kHz analog floor need the iir1 library;
+// they are only built when the module is configured with USE_IIR=1
+#ifdef CARIBOULITE_ENABLE_IIR
 #include <Iir.h>
+#endif
 
 //#define ZF_LOG_LEVEL ZF_LOG_ERROR
 #define ZF_LOG_LEVEL ZF_LOG_VERBOSE
@@ -22,7 +27,9 @@
 #include "cariboulite_setup.h"
 #include "cariboulite_radio.h"
 
+#ifdef CARIBOULITE_ENABLE_IIR
 #define DIG_FILT_ORDER		6
+#endif
 
 /* the native stream format is a pair of full range int16_t samples whose 3
  * least significant bits are always zero (see firmware/doc/DATA_FORMAT.md),
@@ -122,6 +129,8 @@ public:
     cariboulite_sample_complex_int16 *interm_native_buffer2;
     cariboulite_sample_meta* interm_native_meta;
 	DigitalFilterType filterType;
+	float filter_fs;
+#ifdef CARIBOULITE_ENABLE_IIR
 	Iir::Butterworth::LowPass<DIG_FILT_ORDER>* filter_i;
 	Iir::Butterworth::LowPass<DIG_FILT_ORDER>* filter_q;
 	Iir::Butterworth::LowPass<DIG_FILT_ORDER> filt20_i;
@@ -132,7 +141,7 @@ public:
 	Iir::Butterworth::LowPass<DIG_FILT_ORDER> filt100_q;
 	Iir::Butterworth::LowPass<DIG_FILT_ORDER> filt200_i;
 	Iir::Butterworth::LowPass<DIG_FILT_ORDER> filt200_q;
-	float filter_fs;
+#endif
 	int read_err_logged;
 	int stall_ms;
 	std::chrono::steady_clock::time_point stall_ts;

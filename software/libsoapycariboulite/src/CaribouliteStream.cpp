@@ -1,5 +1,4 @@
 #include "Cariboulite.hpp"
-#include <Iir.h>
 #include <byteswap.h>
 #include <chrono>
 
@@ -80,8 +79,10 @@ SoapySDR::Stream::Stream(cariboulite_radio_state_st *radio)
     interm_native_buffer1 = NULL;
     interm_native_buffer2 = NULL;
     interm_native_meta = NULL;
+    #ifdef CARIBOULITE_ENABLE_IIR
     filter_i = NULL;
 	filter_q = NULL;
+    #endif
     stream_active = 0;
     read_err_logged = 0;
     stall_ms = 0;
@@ -102,14 +103,15 @@ SoapySDR::Stream::Stream(cariboulite_radio_state_st *radio)
 
 	format = CARIBOULITE_FORMAT_INT16;
 
-	// Init the internal IIR filters
-    // a buffer for conversion between native and emulated formats
-    interm_native_buffer2 = new cariboulite_sample_complex_int16[mtu_size];
+	// a buffer for conversion between native and emulated formats
+	interm_native_buffer2 = new cariboulite_sample_complex_int16[mtu_size];
     interm_native_meta = new cariboulite_sample_meta[mtu_size];
     
 	filterType = DigitalFilter_None;
+	#ifdef CARIBOULITE_ENABLE_IIR
 	// digital filters are designed on selection, at the current sample rate
 	filter_fs = 4e6;
+	#endif
 
     #if USE_ASYNC
         reader_thread_running = 1;
@@ -122,8 +124,10 @@ SoapySDR::Stream::Stream(cariboulite_radio_state_st *radio)
 SoapySDR::Stream::~Stream()
 {
     filterType = DigitalFilter_None;
+	#ifdef CARIBOULITE_ENABLE_IIR
 	filter_i = NULL;
 	filter_q = NULL;
+	#endif
     
     #if USE_ASYNC
         stream_active = 0;
@@ -147,6 +151,10 @@ size_t SoapySDR::Stream::getMTUSizeElements(void)
 //=================================================================
 void SoapySDR::Stream::setDigitalFilter(DigitalFilterType type)
 {
+#ifndef CARIBOULITE_ENABLE_IIR
+    (void)type;
+    filterType = DigitalFilter_None;
+#else
 	float cutoff_hz = 0;
 
 	switch (type)
@@ -169,6 +177,7 @@ void SoapySDR::Stream::setDigitalFilter(DigitalFilterType type)
 	filter_i->reset();
 	filter_q->reset();
 	filterType = type;
+#endif
 }
 
 //=================================================================
@@ -341,6 +350,7 @@ int SoapySDR::Stream::ReadSamples(cariboulite_sample_complex_int16* buffer, size
         return res;
     }
     
+	#ifdef CARIBOULITE_ENABLE_IIR
 	if (filterType != DigitalFilter_None && filter_i != NULL && filter_q != NULL)
 	{
 		for (int i = 0; i < res; i++)
@@ -349,6 +359,7 @@ int SoapySDR::Stream::ReadSamples(cariboulite_sample_complex_int16* buffer, size
 			buffer[i].q = native_clamp(filter_q->filter((float)buffer[i].q));
 		}
 	}
+	#endif
 
     return res;  
 }

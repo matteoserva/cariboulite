@@ -453,7 +453,7 @@ module top (
       .rst_b_i(i_rst_b),
       .i_flush_b(w_fifo_flush_b),
       .i_dir(control_smi_data_direction),
-      .i_swap(channel),
+      .i_swap(channel ^ ~control_smi_data_direction),
 
       // TX direction: smi_rx pushes, lvds_tx pulls
       .smi_rx_wr_en_i      (w_tx_fifo_push),
@@ -498,7 +498,7 @@ module top (
 
   // SMI read path: RX queue => SMI data bus, towards the host
   smi_tx smi_tx_ins (
-      .i_rst_b(i_rst_b),
+      .i_rst_b(i_rst_b & w_fifo_flush_b),
       .i_sys_clk(w_clock_sys),
 
       // FIFO RX

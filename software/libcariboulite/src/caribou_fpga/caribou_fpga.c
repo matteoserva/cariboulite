@@ -171,48 +171,6 @@ int caribou_fpga_get_status(caribou_fpga_st* dev, caribou_fpga_status_en *stat)
 }
 
 //--------------------------------------------------------------
-int caribou_fpga_program_to_fpga(caribou_fpga_st* dev, unsigned char *buffer, size_t len, bool force_prog)
-{
-    int prog_retries = 3;
-	caribou_fpga_get_status(dev, NULL);
-	if (dev->status == caribou_fpga_status_not_programmed || force_prog)
-	{
-		if (buffer == NULL || len == 0)
-		{
-			ZF_LOGE("buffer should be not NULL and len > 0");
-        	return -1;
-		}
-
-        while (prog_retries--)
-        {
-            if (caribou_prog_configure_from_buffer(&dev->prog_dev, buffer, len) != 0)
-            {
-                continue;
-            }
-        
-            //caribou_fpga_soft_reset(dev);
-            io_utils_usleep(100000);
-
-            caribou_fpga_get_status(dev, NULL);
-            if (dev->status == caribou_fpga_status_operational)
-            {
-                break;
-            }  
-        }
-        if (prog_retries == 0)
-        {
-            ZF_LOGE("Programming failed");
-            return -1;
-        }            
-	}
-	else
-	{
-		ZF_LOGI("FPGA already operational - not programming (use 'force_prog=true' to force update)");
-	}
-	return 0;
-}
-
-//--------------------------------------------------------------
 int caribou_fpga_program_to_fpga_from_file(caribou_fpga_st* dev, char *filename, bool force_prog)
 {
 	caribou_fpga_get_status(dev, NULL);

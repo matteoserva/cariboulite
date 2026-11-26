@@ -200,7 +200,7 @@ int cariboulite_test_fpga_programming(void *context, void* test_context, int tes
 	production_sequence_st* prod = (production_sequence_st*)test_context;
 
 	ZF_LOGD("Programming FPGA");
-	if (cariboulite_configure_fpga (sys, cariboulite_firmware_source_blob, NULL/*sys->firmware_path_operational*/) < 0)
+	if (cariboulite_configure_fpga (sys, NULL) < 0)
 	{
 		ZF_LOGE("FPGA programming failed");
 		caribou_fpga_close(&sys->fpga);

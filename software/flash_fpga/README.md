@@ -3,7 +3,7 @@
 Minimal standalone utility that does exactly one thing: upload a
 CaribouLite FPGA firmware `.bin` file to the on-board Lattice ICE40.
 It is the command-line equivalent of pushing `[3]` (Program FPGA),
-`[2]` (program from file), `[99]` (quit) in `cariboulite_test_app`.
+`[1]` (program from file), `[99]` (quit) in `cariboulite_test_app`.
 
 It links only the programming part of libcariboulite sources
 (`caribou_fpga` + `caribou_programming` + `io_utils` + `zf_log`) compiled

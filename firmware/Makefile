@@ -12,15 +12,7 @@ top.bin: $(SOURCES)
 	#nextpnr-ice40 --json blinky.json --pcf blinky.pcf --asc blinky.asc --gui
 	icepack $(filename).asc $(filename).bin
 
-build: top.bin
-	echo "Generating code blob"
-	mkdir -p ./h-files
-	../software/utils/generate_bin_blob ./top.bin cariboulite_firmware ./h-files/cariboulite_fpga_firmware.h
-
-	echo "Copying firmware blob to the software lib"
-	cp ./h-files/cariboulite_fpga_firmware.h ../software/libcariboulite/src/
-
-prog: build
+prog: top.bin
 	 $(PROG) $(filename).bin
 
 prog_only:
@@ -28,4 +20,3 @@ prog_only:
 
 clean:
 	rm -rf $(filename).json $(filename).blif $(filename).asc $(filename).bin
-	rm -rf ./h-files

@@ -101,8 +101,7 @@ static void app_fpga_programming(sys_st *sys)
 	{
 		int should_break = 0;
 		printf("	Parameters:\n");
-		printf("	[1] program from blob\n");
-		printf("	[2] program from %s\n", firmware_file);
+		printf("	[1] program from %s\n", firmware_file);
 		printf("	[99] Return to Main Menu\n");
 		printf("	Choice: ");
 		if (scanf("%d", &choice) != 1) continue;
@@ -110,7 +109,6 @@ static void app_fpga_programming(sys_st *sys)
 		switch (choice)
 		{
 			case 1:
-			case 2:
 			case 99:
 				should_break = 1;
 				break;
@@ -125,10 +123,7 @@ static void app_fpga_programming(sys_st *sys)
 	switch (choice)
 	{
 			case 1:
-				res = cariboulite_configure_fpga (sys, cariboulite_firmware_source_blob, 0);
-				break;
-			case 2:
-				res = cariboulite_configure_fpga (sys, cariboulite_firmware_source_file, firmware_file);
+				res = cariboulite_configure_fpga (sys, firmware_file);
 				break;
 				
 			default:

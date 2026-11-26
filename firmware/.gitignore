@@ -54,7 +54,6 @@ dkms.conf
 # build directories
 installations
 build
-h-files
 *.asc
 *.bin
 *.blif

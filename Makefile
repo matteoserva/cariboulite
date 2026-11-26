@@ -20,7 +20,6 @@
 # Targets:
 #   make [all]        build everything and populate release/
 #   make firmware     build top.bin only
-#   make firmware_header  regenerate the embedded firmware C blob header
 #   make flash_fpga   build the flash_fpga binary only
 #   make tx_test      build the tx_test binary only
 #   make rx_test      build the rx_test binary only
@@ -32,11 +31,10 @@
 #
 # Notes:
 #   - top.bin needs yosys, nextpnr-ice40, icepack on the host.
-#   - software/libcariboulite/src/cariboulite_fpga_firmware.h is generated (it is
-#     not in git): 'make firmware_header' blobs top.bin into that header, which
-#     libcariboulite's cariboulite_setup.c includes. Only the libcariboulite
-#     build embeds it (CARIBOULITE_EMBED_FIRMWARE); the standalone tools compile
-#     that same file without the image and never wait for the FPGA build.
+#   - the bitstream is never embedded in the software: release/flash_fpga uploads
+#     release/top.bin to the FPGA, and libcariboulite only programs a .bin path it
+#     is given (or just checks that the logic is already up). So rebuilding the
+#     bitstream does not recompile libcariboulite.
 #   - the driver needs gcc-aarch64-linux-gnu and the target kernel headers;
 #     scripts/build-driver.sh auto-fetches them from the target (pi@sdrpy)
 #     into rpi-sysroot/ on first use. Pass F=1 / FETCH=1 to force a re-fetch.
@@ -80,11 +78,11 @@ BIN_NATIVE := software/flash_fpga/build/flash_fpga
 TX_NATIVE  := software/tx_test/build/tx_test
 RX_NATIVE  := software/rx_test/build/rx_test
 
-.PHONY: all release clean firmware firmware_header flash_fpga tx_test rx_test libcariboulite libsoapycariboulite libSoapyCariboulite.so driver help
+.PHONY: all release clean firmware flash_fpga tx_test rx_test libcariboulite libsoapycariboulite libSoapyCariboulite.so driver help
 
 # SOAPY=0 skips the SoapySDR module (e.g. no target to read the SoapySDR dev files from)
 SOAPY ?= 1
-ARTIFACTS := firmware firmware_header flash_fpga tx_test rx_test libcariboulite driver
+ARTIFACTS := firmware flash_fpga tx_test rx_test libcariboulite driver
 ifeq ($(filter 0 n no off,$(SOAPY)),)
 ARTIFACTS += libsoapycariboulite
 endif
@@ -114,9 +112,6 @@ firmware:
 flash_fpga:
 	$(SCRIPTS)/build-standalone.sh flash_fpga
 
-firmware_header: firmware
-	$(MAKE) -C firmware build
-
 # all three tools run build-standalone.sh, which holds an exclusive lock:
 # chain them so a parallel 'make -j' stays safe
 tx_test: | flash_fpga
@@ -126,9 +121,9 @@ rx_test: | tx_test
 	$(SCRIPTS)/build-standalone.sh rx_test
 
 # shared + static libcariboulite; only libcariboulite.so + the public headers
-# are staged into release/. It is the only consumer of the generated device
-# image header (cariboulite_setup.c), so it waits for firmware_header.
-libcariboulite: | firmware_header
+# are staged into release/. It ships no bitstream, so it does not wait for
+# the FPGA build.
+libcariboulite:
 	$(SCRIPTS)/build-libcariboulite.sh --prefix $(RELEASE_DIR)
 
 # the SoapySDR module: built against the SoapySDR dev files mirrored from the
@@ -155,8 +150,6 @@ clean:
 	-$(SCRIPTS)/build-soapycariboulite.sh --clean
 	@echo "==> cleaning driver"
 	-$(SCRIPTS)/build-driver.sh --clean
-	@echo "==> removing the generated device image header"
-	@rm -f software/libcariboulite/src/cariboulite_fpga_firmware.h
 	@echo "==> removing $(RELEASE_DIR)"
 	@rm -rf $(RELEASE_DIR)
 

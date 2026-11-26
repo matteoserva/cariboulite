@@ -14,9 +14,6 @@
 
 #include "cariboulite_setup.h"
 #include "cariboulite_events.h"
-#ifdef CARIBOULITE_EMBED_FIRMWARE
-#include "cariboulite_fpga_firmware.h"
-#endif
 
 
 // Global system object for signals
@@ -252,33 +249,23 @@ int cariboulite_release_io (sys_st* sys)
 }
 
 //=======================================================================================
-int cariboulite_configure_fpga (sys_st* sys, cariboulite_firmware_source_en src, char* fpga_bin_path)
+int cariboulite_configure_fpga (sys_st* sys, char* fpga_bin_path)
 {
     int ret = 0;
- 	switch (src)
+
+	if (fpga_bin_path)
 	{
-		case cariboulite_firmware_source_file:
-			ret = caribou_fpga_program_to_fpga_from_file(&sys->fpga, fpga_bin_path, sys->force_fpga_reprogramming);
-		break;
-
-		case cariboulite_firmware_source_blob:
-#ifndef CARIBOULITE_EMBED_FIRMWARE
-			// this build ships no image: the device logic must already be up
-			caribou_fpga_get_status(&sys->fpga, NULL);
-			if (sys->force_fpga_reprogramming || sys->fpga.status != caribou_fpga_status_operational)
-			{
-				ZF_LOGE("device logic is not running, and this build ships no firmware image");
-				ret = -1;
-			}
-#else
-			ret = caribou_fpga_program_to_fpga(&sys->fpga, cariboulite_firmware, sizeof(cariboulite_firmware), sys->force_fpga_reprogramming);
-#endif
-		break;
-
-		default:
-			ZF_LOGE("lattice ice40 configuration source is invalid");
+		ret = caribou_fpga_program_to_fpga_from_file(&sys->fpga, fpga_bin_path, sys->force_fpga_reprogramming);
+	}
+	else
+	{
+		// the library ships no bitstream: the device logic must already be up
+		caribou_fpga_get_status(&sys->fpga, NULL);
+		if (sys->force_fpga_reprogramming || sys->fpga.status != caribou_fpga_status_operational)
+		{
+			ZF_LOGE("device logic is not running, and no .bin file was given -- program the FPGA with flash_fpga first");
 			ret = -1;
-		break;
+		}
 	}
 
 	caribou_smi_setup_ios(&sys->smi);
@@ -641,7 +628,7 @@ int cariboulite_init_driver_minimal(sys_st *sys, hat_board_info_st *info, bool p
     }
 
 	ZF_LOGD("Programming FPGA");
-	if (cariboulite_configure_fpga (sys, cariboulite_firmware_source_blob, NULL/*sys->firmware_path_operational*/) < 0)
+	if (cariboulite_configure_fpga (sys, NULL) < 0)
 	{
 		ZF_LOGE("FPGA programming failed");
 		caribou_fpga_close(&sys->fpga);

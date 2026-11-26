@@ -65,9 +65,6 @@ Options:
   --no-install    build only, do not stage the artifacts
   --clean         remove the libcariboulite build directories and exit
   -h, --help      this help
-
-Note: src/cariboulite_fpga_firmware.h is generated (not in git). Run
-      'make firmware_header' first.
 EOF
 }
 
@@ -106,11 +103,6 @@ if [ -z "$MODE" ]; then
         aarch64|armv8l) MODE="native" ;;
         *)              MODE="cross" ;;
     esac
-fi
-
-# cariboulite_setup.c includes this generated blob header (make firmware_header)
-if [ ! -f "$LIB_DIR/src/cariboulite_fpga_firmware.h" ]; then
-    die "src/cariboulite_fpga_firmware.h is missing -- run 'make firmware_header' first"
 fi
 
 CMAKE_ARGS=()

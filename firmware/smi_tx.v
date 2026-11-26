@@ -2,11 +2,7 @@
  *  Contribution by matteo serva
  *  https://github.com/matteoserva
  *
- *  RX queue => SMI byte stream. Beat 0 of every sample is a straight
- *  feed-through of the queue head, the other three come out of a 24 bit
- *  shift register loaded at beat 0 and shifted right by one byte per beat.
- *  The queue flush clears it together with the system reset, so that the
- *  next session starts again on a sample boundary.
+ *  RX queue => SMI byte stream.
  */
 
 module smi_tx
@@ -26,14 +22,12 @@ module smi_tx
     input               i_smi_test);
 
     reg [1:0] int_cnt_rx;
-    reg r_fifo_pull;
-    reg r_fifo_pull_1;
-    reg r_fifo_pull_2;
+    reg [2:0] r_fifo_synchronizer;
     reg w_fifo_pull_trigger;
 
     reg [23:0] r_rx_fifo_pulled_data;
 
-    assign o_rx_fifo_pull = (r_fifo_pull_1 ^ r_fifo_pull) ;
+    assign o_rx_fifo_pull = (r_fifo_synchronizer[2] ^ r_fifo_synchronizer[1]);
 
     reg r_bypass_data;
     reg r_bypass_req;
@@ -92,13 +86,9 @@ module smi_tx
     always @(posedge i_sys_clk)
     begin
         if (i_rst_b == 1'b0) begin
-            r_fifo_pull <= 1'b0;
-            r_fifo_pull_1 <= 1'b0;
-
+            r_fifo_synchronizer <= 3'b000;
         end else begin
-            r_fifo_pull <= w_fifo_pull_trigger;
-            r_fifo_pull_1 <= r_fifo_pull;
-            r_fifo_pull_2 <= r_fifo_pull_1;
+            r_fifo_synchronizer <= {r_fifo_synchronizer[1:0], w_fifo_pull_trigger};
         end
     end
 

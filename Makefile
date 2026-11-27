@@ -26,6 +26,7 @@
 #   make tx_test      build the tx_test binary only
 #   make rx_test      build the rx_test binary only
 #   make libcariboulite  build + stage libcariboulite (shared and static)
+#   make software/libcariboulite/build/libcariboulite.so  build it, no staging
 #   make libsoapycariboulite  build + stage the SoapySDR module (SOAPY=0 skips it)
 #   make driver       build smi_stream_dev.ko only
 #   make release      re-collect artifacts into release/ (no rebuild)
@@ -36,6 +37,12 @@
 #     which owns the yosys/nextpnr/icepack dependency tracking. release/top.bin
 #     depends on it and copies it with a plain cp: the FPGA build and the release/
 #     staging stay separate steps, and make alone decides when to run each.
+#   - software/libcariboulite/build/libcariboulite.so is the same deal: phony,
+#     delegating to software/Makefile, which owns the cmake build of
+#     libcariboulite (scripts/build-libcariboulite.sh, native/cross detected by
+#     host architecture), and release/libcariboulite.so depends on it and copies.
+#     The phony prerequisite is what makes the sub-make run on every request;
+#     cmake is then what decides what has to be compiled again.
 #   - release_dir creates release/; every target that stages into it takes it as
 #     an order-only prerequisite (so the directory's own mtime never makes the
 #     dependents look stale).
@@ -49,10 +56,11 @@
 #     into rpi-sysroot/ on first use. Pass F=1 / FETCH=1 to force a re-fetch.
 #   - the standalone tools need cmake + gcc-aarch64-linux-gnu (see
 #     scripts/build-standalone.sh; on an aarch64 host they build natively).
-#   - libcariboulite cross-compiles with gcc/g++-aarch64-linux-gnu (see
-#     scripts/build-libcariboulite.sh). Only the library targets are built that
-#     way: the helper executables and the libzmq based production/LCD sources
-#     stay out, so no external aarch64 library is needed on the host.
+#   - libcariboulite cross-compiles with gcc/g++-aarch64-linux-gnu, through
+#     software/Makefile -> scripts/build-libcariboulite.sh. Only the library
+#     targets are built that way: the helper executables and the libzmq based
+#     production/LCD sources stay out, so no external aarch64 library is needed
+#     on the host.
 #     release/ only gets libcariboulite.so, no headers are copied: the internal
 #     static archives stay in software/libcariboulite/build,
 #     which is what libsoapycariboulite points CARIBOULITE_BUILD at.
@@ -88,7 +96,7 @@ BIN_SRC    := software/flash_fpga/build/flash_fpga
 TX_SRC     := software/tx_test/build/tx_test
 RX_SRC     := software/rx_test/build/rx_test
 
-.PHONY: all release release_dir clean firmware firmware/top.bin flash_fpga tx_test rx_test libcariboulite libsoapycariboulite libSoapyCariboulite.so driver help
+.PHONY: all release release_dir clean firmware/top.bin software/libcariboulite/build/libcariboulite.so flash_fpga tx_test rx_test libsoapycariboulite libSoapyCariboulite.so driver help
 
 # SOAPY=0 skips the SoapySDR module (e.g. no target to read the SoapySDR dev files from)
 SOAPY ?= 1
@@ -110,24 +118,28 @@ release: $(ARTIFACTS) release/top.bin | release_dir
 	@echo "==> release/ contents:"
 	@ls -l $(RELEASE_DIR)
 
+release_dir:
+	@mkdir -p $(RELEASE_DIR)
+
+# firmware
 firmware: release/top.bin
 
 firmware/top.bin:
 	@command -v yosys >/dev/null || { echo "yosys not found -- apt install yosys nextpnr-ice40 icestudio  (or: iverilog)"; exit 1; }
 	$(MAKE) -C firmware top.bin
 
-# staged separately from the rest of release/: a plain copy, no content compare
-# and no helper script -- the phony firmware/top.bin prerequisite is what makes
-# make re-run this whenever the bitstream may have changed.
-# order-only: the directory only has to exist before the copy, its mtime must
-# not decide whether release/top.bin is up to date.
 release/top.bin: firmware/top.bin | release_dir
 	@cp -f firmware/top.bin $@
 
-# the flat tree the target uses; kept phony because a real directory target is
-# trivially "up to date" once the directory exists and never notices its removal.
-release_dir:
-	@mkdir -p $(RELEASE_DIR)
+libcariboulite: release/libcariboulite.so
+
+software/libcariboulite/build/libcariboulite.so:
+	$(MAKE) -C software libcariboulite
+
+release/libcariboulite.so: software/libcariboulite/build/libcariboulite.so | release_dir
+	@cp -f software/libcariboulite/build/libcariboulite.so $@
+
+# flash fpga
 
 flash_fpga:
 	$(SCRIPTS)/build-standalone.sh flash_fpga
@@ -140,11 +152,6 @@ tx_test: | flash_fpga
 rx_test: | tx_test
 	$(SCRIPTS)/build-standalone.sh rx_test
 
-# shared + static libcariboulite; only libcariboulite.so is staged into
-# release/ (headers stay in software/libcariboulite/src). It ships no bitstream, so it does not wait for
-# the FPGA build.
-libcariboulite: | release_dir
-	$(SCRIPTS)/build-libcariboulite.sh --prefix $(RELEASE_DIR)
 
 # the SoapySDR module: built against the SoapySDR dev files mirrored from the
 # target into rpi-sysroot/, linked with a '$ORIGIN' RUNPATH and staged into
@@ -164,10 +171,8 @@ clean:
 	-$(MAKE) -C firmware clean
 	@echo "==> cleaning standalone tools (flash_fpga, tx_test, rx_test)"
 	-$(SCRIPTS)/build-standalone.sh all --clean
-	@echo "==> cleaning libcariboulite"
-	-$(SCRIPTS)/build-libcariboulite.sh --clean
-	@echo "==> cleaning libsoapycariboulite"
-	-$(SCRIPTS)/build-soapycariboulite.sh --clean
+	@echo "==> cleaning software/ (libcariboulite, libsoapycariboulite)"
+	-$(MAKE) -C software clean
 	@echo "==> cleaning driver"
 	-$(SCRIPTS)/build-driver.sh --clean
 	@echo "==> removing $(RELEASE_DIR)"

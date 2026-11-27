@@ -10,6 +10,15 @@
 # (they pull in libc6-dev-arm64-cross / libstdc++-...-arm64-cross, which is all
 # this needs: the library links libc + libstdc++ + libm + libpthread only, and
 # the helper executables / libzmq sources are switched off in the cross flow).
+#
+# Dynamic link for cross builds: the host's libc6-dev-arm64-cross headers can be
+# much newer than the glibc on the target; the sources must not reference any
+# libc symbol whose version is newer than the target runtime, or neither this
+# library nor the tools that link it (software/cmake/cariboulite-link.cmake)
+# load on the Pi. The getenv()/atoi() SMI timing debug overrides were removed
+# from caribou_smi.c for exactly this reason -- there is no environment-variable
+# configuration support anymore; SMI timings are compiled in. Rebuild on the
+# target if the target's glibc ever moves and symbols stop resolving.
 
 set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_SYSTEM_PROCESSOR aarch64)

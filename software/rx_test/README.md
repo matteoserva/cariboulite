@@ -1,9 +1,8 @@
 # rx_test
 
-Standalone CaribouLite RX stream test utility, built as a self-contained
-project (the needed C part of the library is compiled from the source
-tree - no prebuilt libcariboulite, no SoapySDR). It is the receive-side
-twin of [tx_test](../tx_test/README.md).
+Standalone CaribouLite RX stream test utility. It links the shared
+`libcariboulite.so` built by [`../libcariboulite`](../libcariboulite) (no
+SoapySDR layer). It is the receive-side twin of [tx_test](../tx_test/README.md).
 
 **This tool never programs the FPGA**. Before touching anything it checks the ICE40 CDONE pin and
 refuses to run if the FPGA is not configured (use the `flash_fpga` tool for that).
@@ -132,14 +131,29 @@ auto-detects native (target) vs cross (x86_64 host) build, supports
 On-target builds are capped at `-j2` (`MAKE_JOBS=N` to override): the Pi
 has little RAM and too much compiler parallelism OOM-crashes it.
 
+The tool links `libcariboulite.so` (the shared rule lives in
+`software/cmake/cariboulite-link.cmake`, `-DCARIBOULITE_BUILD=DIR` points it
+elsewhere), which the script builds first when its build tree is empty. The
+binary gets a relative RUNPATH,
+`$ORIGIN:$ORIGIN/../../libcariboulite/build`, so it finds the library both in the
+tree it was built in and in the flat `release/` folder it is staged into; no
+`LD_LIBRARY_PATH` is needed either way.
+
 Manually:
 
 ```
-# on the target
+# the library first (on the target, -j2 there)
+cmake -S software/libcariboulite -B software/libcariboulite/build
+cmake --build software/libcariboulite/build -j2 -- cariboulite_shared
 cmake -S software/rx_test -B software/rx_test/build
 cmake --build software/rx_test/build -j2
 
-# on an x86_64 host (needs: apt install cmake gcc-aarch64-linux-gnu), same build/
+# on an x86_64 host (needs: apt install cmake gcc-aarch64-linux-gnu
+# g++-aarch64-linux-gnu), same build/ trees
+cmake -S software/libcariboulite -B software/libcariboulite/build \
+      -DCMAKE_TOOLCHAIN_FILE=software/libcariboulite/aarch64-toolchain.cmake \
+      -DCARIBOULITE_BUILD_APPS=OFF -DCARIBOULITE_BUILD_ZMQ=OFF
+cmake --build software/libcariboulite/build -j -- cariboulite_shared
 cmake -S software/rx_test -B software/rx_test/build \
       -DCMAKE_TOOLCHAIN_FILE=software/rx_test/aarch64-toolchain.cmake
 cmake --build software/rx_test/build -j

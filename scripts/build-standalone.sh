@@ -2,24 +2,28 @@
 #
 # build-standalone.sh
 #
-# Build the standalone software/<tool> utilities that compile the needed
-# parts of libcariboulite straight from the source tree (no prebuilt
-# library, no SoapySDR, kernel headers not involved):
+# Build the standalone software/<tool> utilities:
 #
 #   flash_fpga  - FPGA .bin uploader            (software/flash_fpga)
 #   tx_test     - TX stream tester, no flashing (software/tx_test)
 #   rx_test     - RX stream tester, no flashing (software/rx_test)
 #
+# "Standalone" means no SoapySDR and nothing installed system-wide: the tools
+# link the shared libcariboulite (software/cmake/cariboulite-link.cmake), with a
+# '$ORIGIN' RUNPATH so that they also run from the release/ folder. The library
+# is built first when its build tree is not there yet (build-libcariboulite.sh).
+#
 # Modes (auto-detected from the host architecture):
 #   - on the target / any aarch64 machine: native cmake build
-#   - on an x86_64 host: cross build with gcc-aarch64-linux-gnu
+#   - on an x86_64 host: cross build with gcc/g++-aarch64-linux-gnu
+#     (g++ because the libcariboulite build may be started here too)
 #   Both modes use the same software/<tool>/build tree: the output is aarch64
 #   either way, and the folder is shared between host and target (NAS mount).
 #   scripts/cmake-config.sh re-configures from scratch when the cached tree was
 #   written by the other machine.
 #
 # Result:
-#   software/<tool>/build/flash_fpga
+#   software/<tool>/build/<tool>
 #
 # Usage: scripts/build-standalone.sh [tool...] [options]
 #        scripts/build-standalone.sh all
@@ -39,6 +43,8 @@ DEPLOY_HOST="${DEPLOY_HOST:-pi@sdrpy}"
 MAKE_JOBS="${MAKE_JOBS:-2}"
 
 TOOLS_KNOWN="flash_fpga tx_test rx_test"
+# every tool links libcariboulite.so: this is the build tree that must hold it
+LIBCARIBOU_BUILD="$REPO_ROOT/software/libcariboulite/build"
 
 usage() {
     cat <<EOF
@@ -46,6 +52,8 @@ Usage: $PROGRAM_NAME [tool...] [options]
 
 Build standalone utilities from software/<tool> (flash_fpga, tx_test, rx_test).
 Tools: $TOOLS_KNOWN (or 'all'; default: all)
+All three link libcariboulite.so; the library build is started here when
+$LIBCARIBOU_BUILD does not hold it yet.
 
 Options:
   --native        force a native build (default on aarch64 hosts)
@@ -57,6 +65,7 @@ Options:
   -h, --help      this help
 
 Host cross deps (x86_64 build host): apt install cmake gcc-aarch64-linux-gnu
+(g++-aarch64-linux-gnu as well when the libcariboulite build has to run here)
 EOF
 }
 
@@ -128,15 +137,26 @@ for t in "${TOOLS[@]}"; do
     [ -f "$TOOL_DIR/CMakeLists.txt" ] || die "tool project not found: $TOOL_DIR"
     BUILD_DIR="$TOOL_DIR/build"
 
+    # every tool links the shared library: it must exist before configuring
+    if [ ! -f "$LIBCARIBOU_BUILD/libcariboulite.so" ]; then
+        say "==> the tools link libcariboulite.so -- building the library first"
+        "$SCRIPT_DIR/build-libcariboulite.sh" "--$MODE" --no-install
+    fi
+    [ -f "$LIBCARIBOU_BUILD/libcariboulite.so" ] || \
+        die "libcariboulite.so still missing from $LIBCARIBOU_BUILD"
+    CMAKE_ARGS=(-DCARIBOULITE_BUILD="$LIBCARIBOU_BUILD")
+
     if [ "$MODE" = "cross" ]; then
         say "==> cross-building $t for aarch64 with $CC"
         "$SCRIPT_DIR/cmake-config.sh" "$TOOL_DIR" "$BUILD_DIR" \
               -DCMAKE_TOOLCHAIN_FILE="$TOOL_DIR/aarch64-toolchain.cmake" \
-              -DCROSS_COMPILE="$CROSS_COMPILE_PREFIX"
+              -DCROSS_COMPILE="$CROSS_COMPILE_PREFIX" \
+              "${CMAKE_ARGS[@]+"${CMAKE_ARGS[@]}"}"
         JOBS="$(nproc)"
     else
         say "==> natively building $t on $(uname -m) (-j$MAKE_JOBS)"
-        "$SCRIPT_DIR/cmake-config.sh" "$TOOL_DIR" "$BUILD_DIR"
+        "$SCRIPT_DIR/cmake-config.sh" "$TOOL_DIR" "$BUILD_DIR" \
+              "${CMAKE_ARGS[@]+"${CMAKE_ARGS[@]}"}"
         JOBS="$MAKE_JOBS"
     fi
     cmake --build "$BUILD_DIR" -j"$JOBS"
@@ -148,6 +168,11 @@ for t in "${TOOLS[@]}"; do
     arch="$(want_arch)"
     file "$BIN" | grep -q "$arch" || \
         die "$BIN is not a $arch binary -- stale build tree (scripts/build-standalone.sh $t --clean, then rebuild)"
+    rpath="$(readelf -d "$BIN" 2>/dev/null | sed -n 's/.*runpath: \[\(.*\)\]/\1/p')"
+    case "$rpath" in
+        *'$ORIGIN'*) ;;
+        *) die "$BIN RUNPATH is '$rpath' -- it needs '\$ORIGIN' to run from release/" ;;
+    esac
 
     if [ "$DEPLOY" -eq 1 ]; then
         say "==> deploying $t to $DEPLOY_HOST"

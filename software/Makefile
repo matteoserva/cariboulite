@@ -11,6 +11,8 @@
 #   make flash_fpga      FPGA uploader          (software/flash_fpga)
 #   make tx_test         TX stream tester       (software/tx_test)
 #   make rx_test         RX stream tester       (software/rx_test)
+#                       (the three tools link libcariboulite.so, see
+#                       software/cmake/cariboulite-link.cmake)
 #   make libcariboulite  C/C++ API library      (libcariboulite/build/libcariboulite.so + .a)
 #   make libsoapycariboulite  SoapySDR module   (libsoapycariboulite/build/libSoapyCariboulite.so;
 #                       needs the libcariboulite build tree, built first)
@@ -41,7 +43,11 @@ libsoapycariboulite: libcariboulite
 		$(if $(filter 1 y yes on,$(FETCH) $(F)),--fetch)
 
 # build-standalone.sh holds an exclusive lock and fails rather than wait: call
-# one tool at a time, or 'all' (the top level chains them for 'make -j')
+# one tool at a time, or 'all' (the top level chains them for 'make -j').
+# All three tools link libcariboulite.so: the top level chains the library build
+# in front of them, and build-standalone.sh runs that build itself when its build
+# tree is empty. No dependency is declared here, or 'make -j' would start two
+# build-libcariboulite.sh runs and one of them would die on its lock.
 flash_fpga:
 	$(SCRIPTS)/build-standalone.sh flash_fpga
 

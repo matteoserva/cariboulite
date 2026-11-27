@@ -5,9 +5,14 @@
 # on-target native build uses), or manually:
 #   cmake -B build -DCMAKE_TOOLCHAIN_FILE=aarch64-toolchain.cmake
 #
-# Host requirement (Debian/Ubuntu): gcc-aarch64-linux-gnu
-# (pulls in libc6-dev-arm64-cross, which is all this tool needs -
-# flash_fpga links only libc + pthread).
+# Host requirement (Debian/Ubuntu): gcc-aarch64-linux-gnu. The libcariboulite
+# build this tool links through software/cmake/cariboulite-link.cmake also needs
+# g++-aarch64-linux-gnu.
+#
+# Dynamic link for cross builds: the host's libc6-dev-arm64-cross headers can be
+# much newer than the glibc on the target, so the sources must not reference any
+# libc symbol whose version is newer than the target runtime. Rebuild on the
+# target if the target's glibc ever moves and symbols stop resolving.
 
 set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_SYSTEM_PROCESSOR aarch64)

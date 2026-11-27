@@ -16,7 +16,7 @@ Host deps: `cmake`, `gcc-aarch64-linux-gnu`, and (for the bitstream only)
 
 This is what I installed on debian trixie:
 ```
-apt-get install build-essential cmake yosys nextpnr-ice40 fpga-icestorm iverilog gcc-aarch64-linux-gnu libc6-dev-arm64-cross rsync bc flex bison libelf-dev libssl-dev kmod device-tree-compiler
+apt-get install build-essential cmake yosys nextpnr-ice40 fpga-icestorm iverilog gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross rsync bc flex bison libelf-dev libssl-dev kmod device-tree-compiler
 ```
 
 This creates a release folder that can be uploaded to target

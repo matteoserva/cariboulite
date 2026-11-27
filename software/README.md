@@ -3,8 +3,14 @@ Containing all the software side for:
 - `libcariboulite`: SDR APIs library - including SoapySDR
 - `devicetrees`: linux device-trees overlays sources and binaries
 - `utils`: various utilities
-- `flash_fpga`: standalone FPGA .bin uploader (test-app [3]->[2] flow as a tool)
-- `tx_test`: standalone TX stream tester (never flashes; CDONE-checked)
+- `flash_fpga`: FPGA .bin uploader (test-app [3]->[2] flow as a tool,
+  see [flash_fpga/README.md](flash_fpga/README.md))
+- `tx_test`: TX stream tester (never flashes; CDONE-checked,
+  see [tx_test/README.md](tx_test/README.md))
+- `rx_test`: RX stream tester (never flashes; CDONE-checked,
+  see [rx_test/README.md](rx_test/README.md))
+  The three tools link the shared `libcariboulite.so` with a `$ORIGIN` RUNPATH
+  (`cmake/cariboulite-link.cmake`), so they run straight from `release/`.
 - `examples`: Example code - mainly C/C++ and python. Coming soon!
 
 # License

@@ -3,9 +3,12 @@
 #
 # Builds (all cross-compiled / produced on the host):
 #   release/top.bin            FPGA bitstream   (firmware/, via yosys+nextpnr+icepack)
-#   release/flash_fpga         FPGA uploader    (software/flash_fpga, standalone cross build)
-#   release/tx_test            TX stream tester (software/tx_test, standalone cross build)
-#   release/rx_test            RX stream tester (software/rx_test, standalone cross build)
+#   release/flash_fpga         FPGA uploader    (software/flash_fpga, cross build,
+#                             links release/libcariboulite.so through $ORIGIN)
+#   release/tx_test            TX stream tester (software/tx_test, cross build,
+#                             links release/libcariboulite.so through $ORIGIN)
+#   release/rx_test            RX stream tester (software/rx_test, cross build,
+#                             links release/libcariboulite.so through $ORIGIN)
 #   release/smi_stream_dev.ko  kernel module    (driver/, cross kbuild vs rpi-sysroot headers)
 #   release/libcariboulite.so    C/C++ API library (software/libcariboulite, cross build)
 #   release/libSoapyCariboulite.so SoapySDR module (software/libsoapycariboulite, cross build)
@@ -56,11 +59,13 @@
 #   - the driver needs gcc-aarch64-linux-gnu and the target kernel headers;
 #     scripts/build-driver.sh auto-fetches them from the target (pi@sdrpy)
 #     into rpi-sysroot/ on first use. Pass F=1 / FETCH=1 to force a re-fetch.
-#   - the standalone tools need cmake + gcc-aarch64-linux-gnu (see
+#   - the standalone tools need cmake + gcc/g++-aarch64-linux-gnu (see
 #     scripts/build-standalone.sh; on an aarch64 host they build natively).
 #     That script takes an exclusive lock and fails rather than wait, so the
 #     three stay chained with order-only prerequisites: a parallel 'make -j'
-#     cannot start two of them at once.
+#     cannot start two of them at once. All three link libcariboulite.so
+#     (software/cmake/cariboulite-link.cmake), so the library build is the head
+#     of that chain and no tool may run build-libcariboulite.sh concurrently.
 #   - libcariboulite cross-compiles with gcc/g++-aarch64-linux-gnu, through
 #     software/Makefile -> scripts/build-libcariboulite.sh. Only the library
 #     targets are built that way: the helper executables and the libzmq based
@@ -69,6 +74,11 @@
 #     release/ only gets libcariboulite.so, no headers are copied: the internal
 #     static archives stay in software/libcariboulite/build,
 #     which is what libsoapycariboulite points CARIBOULITE_BUILD at.
+#   - release/tx_test, release/rx_test and release/flash_fpga are linked against
+#     libcariboulite.so with a '$ORIGIN' RUNPATH: release/ is a self-contained
+#     tree, and running them from anywhere else falls back to
+#     software/libcariboulite/build (also shared with the target). No shipped
+#     tool needs LD_LIBRARY_PATH.
 #   - libSoapyCariboulite.so cross-compiles too, against the target's SoapySDR
 #     dev files mirrored into rpi-sysroot/ (FETCH=1 / F=1 forces a re-sync, and
 #     scripts/build-soapycariboulite.sh --fetch does the same on its own). The
@@ -149,10 +159,12 @@ release/libcariboulite.so: software/libcariboulite/build/libcariboulite.so | rel
 	@cp -f software/libcariboulite/build/libcariboulite.so $@
 
 # the standalone tools: one build-standalone.sh run per tool, order-only chained
-# because that script holds an exclusive lock
+# because that script holds an exclusive lock. All three link libcariboulite.so
+# (software/cmake/cariboulite-link.cmake) with a '$ORIGIN' RUNPATH, so release/
+# is a self-contained tree and the library build heads their chain.
 flash_fpga: release/flash_fpga
 
-software/flash_fpga/build/flash_fpga:
+software/flash_fpga/build/flash_fpga: | software/libcariboulite/build/libcariboulite.so
 	$(MAKE) -C software flash_fpga
 
 release/flash_fpga: software/flash_fpga/build/flash_fpga | release_dir

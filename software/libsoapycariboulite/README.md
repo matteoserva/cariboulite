@@ -3,17 +3,18 @@
 The SoapySDR driver module of CaribouLite: `make` produces
 `build/libSoapyCariboulite.so` from `src/*.cpp`, linking the archives left by the
 libcariboulite cmake build. It builds natively on the target (where SoapySDR is
-installed) and cross-builds from the host through `scripts/build-soapycariboulite.sh`,
-which compiles against the SoapySDR dev files mirrored from the target into
-`rpi-sysroot/` and stages the result as `release/libSoapyCariboulite.so`.
+installed) and cross-builds from the host with `make -C software
+libsoapycariboulite`: the target's SoapySDR dev files are mirrored into
+`rpi-sysroot/` by `scripts/fetch-soapysdr.sh`, and `make software` stages the
+result as `release/libSoapyCariboulite.so`.
 
 ```
 cmake -S ../libcariboulite -B ../libcariboulite/build && cmake --build ../libcariboulite/build -j2
 make CARIBOULITE_BUILD=../libcariboulite/build                          # the default
 sudo make install                                       # or run with SOAPY_SDR_PLUGIN_PATH=<this>/build
 
-# from the host (see ../../AGENTS.md), the module lands in release/:
-cd ../.. && make libSoapyCariboulite.so                 # SOAPY=0 skips it in 'make'
+# from the host (see ../../AGENTS.md); the module lands in release/:
+cd ../.. && make software                               # SOAPY=0 skips it
 
 # release/ then doubles as the plugin directory ('make' stages a launcher there):
 cd release && ./launch_soapy_server.sh
@@ -29,9 +30,9 @@ the Pi's. The sources therefore parse integers by hand instead of `atoi`/`strtol
 `<iostream>`/`<sstream>` (libstdc++ >= 14 needs `ios_base_library_init` at load time).
 Those symbols do not exist on the target, and the module would fail to `dlopen()`.
 
-`build/` is shared by both flows (host cross, target native). The Makefile records the
-`CXX` it built with in `build/.cxx` and rebuilds every object when that changes, so a
-tree left by the other machine is never relinked as is.
+`build/` holds whichever toolchain compiled it (host cross or target native).
+Clean it before building from the other machine: mixing the objects of two
+toolchains in one tree produces a module that does not load.
 
 ## The optional iir1 dependency (`USE_IIR`)
 

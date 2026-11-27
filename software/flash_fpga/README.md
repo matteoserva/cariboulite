@@ -31,17 +31,17 @@ application.
 
 ## Building
 
-Recommended: `scripts/build-standalone.sh flash_fpga` from the repo root - it
-auto-detects the mode (native on the target / any aarch64 machine,
-cross from an x86_64 host), supports `--clean` and `--deploy`
-(scp to `pi@sdrpy`). From the top level, `make flash_fpga` runs it and stages
-the binary into `release/`; `make -C software flash_fpga` builds it only.
-On-target builds run with `-j2` at most (the Pi OOMs with more compiler
-parallelism).
+Recommended: `make -C software flash_fpga` from the repo root - it builds the
+library first, then this tool, and decides native (the target / any aarch64
+machine) vs cross (x86_64 host) from `scripts/build-flags.sh`
+(`MODE=native` / `MODE=cross` forces it). The top-level `make` and
+`make software` add the staging step that puts the binary into `release/`.
+On-target builds run with `-j2` at most (`BUILD_JOBS=N` overrides): the Pi OOMs
+with more compiler parallelism.
 
 The tool links `libcariboulite.so` (the shared rule lives in
 `software/cmake/cariboulite-link.cmake`, `-DCARIBOULITE_BUILD=DIR` points it
-elsewhere), which the script builds first when its build tree is empty. The
+elsewhere), which `software/Makefile` builds first. The
 binary gets a relative RUNPATH,
 `$ORIGIN:$ORIGIN/../../libcariboulite/build`, so it finds the library both in the
 tree it was built in and in the flat `release/` folder it is staged into; no
@@ -67,9 +67,9 @@ cmake -S software/flash_fpga -B software/flash_fpga/build \
 cmake --build software/flash_fpga/build -j
 ```
 
-Both flows use `build/` (the output is aarch64 either way, and host and target
-see the same folder). A cache written by the other machine is not reusable:
-`scripts/cmake-config.sh` detects that and starts over, by hand delete `build/`.
+Both flows configure the same `build/`, which holds whichever toolchain
+configured it: clean it (`make -C software clean`) before building from the
+other machine.
 
 No target sysroot is needed: the library and this tool only use libc, libm,
 libpthread and libstdc++, all present on the Pi.

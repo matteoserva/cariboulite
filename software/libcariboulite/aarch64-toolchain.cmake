@@ -1,10 +1,12 @@
 # CMake toolchain file for cross-compiling libcariboulite to aarch64
 # (the Raspberry Pi OS 64-bit userland on the cariboulite target).
 #
-# Used by scripts/build-libcariboulite.sh (into ./build, the same directory the
-# on-target native build uses), or manually:
+# Used by 'make -C software libcariboulite' (which passes -DCROSS_COMPILE=<prefix>
+# and switches APPS/ZMQ off), or manually:
 #   cmake -B build -DCMAKE_TOOLCHAIN_FILE=aarch64-toolchain.cmake \
 #         -DCARIBOULITE_BUILD_APPS=OFF -DCARIBOULITE_BUILD_ZMQ=OFF
+# ./build is also the tree the on-target native build uses; it holds whichever
+# toolchain configured it, so clean it before the other machine configures it.
 #
 # Host requirement (Debian/Ubuntu): gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
 # (they pull in libc6-dev-arm64-cross / libstdc++-...-arm64-cross, which is all

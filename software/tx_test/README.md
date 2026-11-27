@@ -2,8 +2,7 @@
 
 CaribouLite TX stream test utility. It links the shared **libcariboulite.so**
 (no SoapySDR, no static archive): the library build of `software/libcariboulite`
-must exist first, which `scripts/build-standalone.sh` and `make -C software
-tx_test` take care of.
+must exist first, which `make -C software tx_test` takes care of.
 
 **This tool never programs the FPGA**. Before touching anything it checks the ICE40 CDONE pin and
 refuses to run if the FPGA is not configured (use the `flash_fpga` tool
@@ -127,12 +126,11 @@ samples sent: 8000000 in 123 blocks (0 short, 0 timeouts) over 2.0 s => 3.99 MSP
 
 ## Building
 
-Recommended: `scripts/build-standalone.sh tx_test` from the repo root -
-auto-detects native (target) vs cross (x86_64 host) build, supports
-`--clean`, `--deploy` (scp to `pi@sdrpy`) and `-h`. It builds
-`software/libcariboulite` first when its build tree has no `libcariboulite.so`
-yet. On-target builds are capped at `-j2` (`MAKE_JOBS=N` to override): the Pi
-has little RAM and too much compiler parallelism OOM-crashes it.
+Recommended: `make -C software tx_test` from the repo root - it builds
+`software/libcariboulite` first, then this tool, and decides native (target) vs
+cross (x86_64 host) from `scripts/build-flags.sh` (`MODE=native` / `MODE=cross`
+forces it). On-target builds are capped at `-j2` (`BUILD_JOBS=N` to override):
+the Pi has little RAM and too much compiler parallelism OOM-crashes it.
 
 The tool links `libcariboulite.so` through the shared rule in
 `software/cmake/cariboulite-link.cmake` and gets a relative RUNPATH,
@@ -160,6 +158,6 @@ cmake -S software/tx_test -B software/tx_test/build \
 cmake --build software/tx_test/build -j
 ```
 
-`build/` is shared by the two flows: a cache written on the other machine is not
-reusable, `scripts/cmake-config.sh` wipes and re-configures it (delete `build/`
-when configuring by hand).
+Both flows configure the same `build/`, which holds whichever toolchain
+configured it: clean it (`make -C software clean`) before building from the
+other machine.

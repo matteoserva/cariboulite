@@ -88,5 +88,5 @@ set_target_properties( caribou_programmer PROPERTIES RUNTIME_OUTPUT_DIRECTORY te
 set_target_properties( fpgacomm PROPERTIES RUNTIME_OUTPUT_DIRECTORY test)
 endif (CARIBOULITE_BUILD_APPS)
 
-# No install rules: scripts/build-libcariboulite.sh stages libcariboulite.so and
-# the public headers into release/, everything else stays in this build tree.
+# No install rules: 'make -C software' stages libcariboulite.so into release/ and
+# the public headers stay in this source tree; everything else stays here too.

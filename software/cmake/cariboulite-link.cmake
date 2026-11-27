@@ -5,8 +5,8 @@
 # leaves in its build tree, instead of compiling the library sources in.
 #
 #   CARIBOULITE_BUILD  the libcariboulite build tree, default ../libcariboulite/build
-#                      (the one scripts/build-libcariboulite.sh uses on host and
-#                      on target, and the one libsoapycariboulite uses too)
+#                      (the one 'make -C software' uses on host and on target,
+#                      and the one libsoapycariboulite uses too)
 #   LIBCARIBOU_SRC     the header/source tree, default ../libcariboulite/src
 #
 # Headers are not staged: release/ carries the library only.

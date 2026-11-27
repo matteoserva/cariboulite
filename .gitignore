@@ -51,27 +51,18 @@ Module.symvers
 Mkfile.old
 dkms.conf
 
-# build directories (one shared "build" per project: the host cross build and
-# the target's native build use the same tree, scripts/cmake-config.sh
-# re-configures it when the cache comes from the other machine)
+# build directories (one "build" tree per project; it holds whichever toolchain
+# configured it, so it is cleaned before the other machine builds)
 installations
 build/
 
-# local cross-build sysroot (rsync'd from the target by scripts/fetch-kernel-headers.sh
-# and scripts/build-soapycariboulite.sh: kernel headers + SoapySDR dev files)
+# local cross-build sysroot (rsync'd from the target by
+# scripts/fetch-kernel-headers.sh and scripts/fetch-soapysdr.sh: kernel headers +
+# SoapySDR dev files)
 rpi-sysroot/
 
 # Host build release artifacts (top-level Makefile)
 release/
-
-# lock file taken by scripts/build-standalone.sh
-.build-standalone.lock
-
-# lock file taken by scripts/build-libcariboulite.sh
-.build-libcariboulite.lock
-
-# lock file taken by scripts/build-soapycariboulite.sh
-.build-soapycariboulite.lock
 
 # in-source cmake fallout (software/utils)
 CMakeCache.txt

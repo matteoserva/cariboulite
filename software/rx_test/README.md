@@ -124,16 +124,16 @@ deactivates the other one, as in the rest of the library.
 
 ## Building
 
-Recommended: `scripts/build-standalone.sh rx_test` from the repo root -
-auto-detects native (target) vs cross (x86_64 host) build, supports
-`--clean`, `--deploy` (scp to `pi@sdrpy`) and `-h`. The top-level
-`make` / `make rx_test` also builds it into `release/rx_test`.
-On-target builds are capped at `-j2` (`MAKE_JOBS=N` to override): the Pi
+Recommended: `make -C software rx_test` from the repo root - it builds
+`software/libcariboulite` first, then this tool, and decides native (target) vs
+cross (x86_64 host) from `scripts/build-flags.sh` (`MODE=native` / `MODE=cross`
+forces it). The top-level `make` also stages it as `release/rx_test`.
+On-target builds are capped at `-j2` (`BUILD_JOBS=N` to override): the Pi
 has little RAM and too much compiler parallelism OOM-crashes it.
 
 The tool links `libcariboulite.so` (the shared rule lives in
 `software/cmake/cariboulite-link.cmake`, `-DCARIBOULITE_BUILD=DIR` points it
-elsewhere), which the script builds first when its build tree is empty. The
+elsewhere), which `software/Makefile` builds first. The
 binary gets a relative RUNPATH,
 `$ORIGIN:$ORIGIN/../../libcariboulite/build`, so it finds the library both in the
 tree it was built in and in the flat `release/` folder it is staged into; no
@@ -159,6 +159,6 @@ cmake -S software/rx_test -B software/rx_test/build \
 cmake --build software/rx_test/build -j
 ```
 
-`build/` is shared by the two flows: a cache written on the other machine is not
-reusable, `scripts/cmake-config.sh` wipes and re-configures it (delete `build/`
-when configuring by hand).
+Both flows configure the same `build/`, which holds whichever toolchain
+configured it: clean it (`make -C software clean`) before building from the
+other machine.

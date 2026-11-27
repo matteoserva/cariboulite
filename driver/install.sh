@@ -22,7 +22,7 @@ install() {
     printf "${GREEN}Installation started...${NC}\n"
     printf "\n[  1  ] ${GREEN}Updating kernel headers and needed software${NC}\n"
     sudo apt-get update
-    sudo apt-get -y install raspberrypi-kernel-headers module-assistant pkg-config libncurses5-dev cmake git
+    sudo apt-get -y install raspberrypi-kernel-headers module-assistant pkg-config libncurses5-dev build-essential
 
     printf "\n[  2  ] ${GREEN}Compiling module${NC}\n"
     if [ -d "$BUILD_DIR" ]; then
@@ -33,11 +33,9 @@ install() {
         mkdir "$BUILD_DIR"
     fi
 
-    # enter build dir and build the ko file
-    cd "${ROOT_DIR}/$BUILD_DIR"
-    cmake ../
-    make
-    cd ${ROOT_DIR}
+    # kbuild runs from driver/Makefile: it mirrors the sources into $BUILD_DIR and
+    # builds there, so $BUILD_DIR/smi_stream_dev.ko is the output on both sides
+    make -C "${ROOT_DIR}" BUILD_DIR="${BUILD_DIR}"
 
     # copy the outputs to internal software
     ${BLOB_CREATOR_DIR}generate_bin_blob ${ROOT_DIR}/$BUILD_DIR/smi_stream_dev.ko smi_stream_dev ${USERSPACE_SMI_DIR}/smi_stream_dev_gen.h

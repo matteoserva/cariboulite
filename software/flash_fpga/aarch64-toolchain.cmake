@@ -1,9 +1,10 @@
 # CMake toolchain file for cross-compiling flash_fpga to aarch64
 # (the Raspberry Pi OS 64-bit userland on the cariboulite target).
 #
-# Used by scripts/build-standalone.sh (into ./build, the same directory the
-# on-target native build uses), or manually:
+# Used by 'make -C software' (which passes -DCROSS_COMPILE=<prefix>), or manually:
 #   cmake -B build -DCMAKE_TOOLCHAIN_FILE=aarch64-toolchain.cmake
+# ./build is also the tree the on-target native build uses; it holds whichever
+# toolchain configured it, so clean it before the other machine configures it.
 #
 # Host requirement (Debian/Ubuntu): gcc-aarch64-linux-gnu. The libcariboulite
 # build this tool links through software/cmake/cariboulite-link.cmake also needs

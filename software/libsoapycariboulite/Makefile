@@ -8,10 +8,10 @@
 #   cmake --build software/libcariboulite/build -j2
 #
 # SoapySDR has to be installed where this builds natively; from the host,
-# scripts/build-soapycariboulite.sh mirrors the target's SoapySDR headers and
-# libSoapySDR.so into rpi-sysroot/ and cross-builds this against them, staging
-# the result as release/libSoapyCariboulite.so (same build/ directory: the
-# module is aarch64 either way, and host and target share this folder).
+# software/Makefile passes SOAPY_CFLAGS/SOAPY_LIBS pointing at the copy of the
+# target's SoapySDR headers and libSoapySDR.so that scripts/fetch-soapysdr.sh
+# mirrors into rpi-sysroot/. build/ holds whichever toolchain compiled it: 'make
+# clean' is what separates the host build from the on-target one.
 #
 # Targets:
 #   make [all]      build build/libSoapyCariboulite.so
@@ -23,8 +23,9 @@
 # Variables:
 #   CXX=...             compiler (default g++, or $(CROSS_COMPILE)g++)
 #   CROSS_COMPILE=...   prefix for a cross build
-#   BUILD_DIR=...       build directory (default build, the one used by both
-#                       the host cross build and the on-target native build)
+#   BUILD_DIR=...       build directory (default build)
+#   SOAPY_CFLAGS=...    -I of the SoapySDR headers to use instead of pkg-config
+#   SOAPY_LIBDIR=DIR    directory of libSoapySDR.so (cross: the sysroot copy)
 #   CARIBOULITE_BUILD=  libcariboulite build dir (default ../libcariboulite/build)
 #   USE_IIR=1           build the RX digital filters below the 200 kHz analog
 #                       floor; needs the iir1 library (the vendored
@@ -37,12 +38,12 @@
 #   DESTDIR=            staging root, for packaging
 #   VERSION=            version stamped into the module (shown by SoapySDRUtil)
 #
-# The host does not carry SoapySDR, so scripts/build-soapycariboulite.sh passes
-# SOAPY_CFLAGS/SOAPY_LIBS pointing at that mirror instead of using pkg-config.
 #
 
-TARGET  := SoapyCariboulite
-VERSION ?= 1.2.0
+# MODULE_NAME rather than TARGET: the top level passes TARGET=user@host down to
+# every sub-make, and a command line assignment would override a plain ':='
+MODULE_NAME := SoapyCariboulite
+VERSION     ?= 1.2.0
 
 BUILD_DIR ?= build
 SRC_DIR   := src
@@ -53,22 +54,20 @@ ifeq ($(origin CXX),default)
 CXX := $(CROSS_COMPILE)g++
 endif
 
-# the same build/ tree serves the host cross build and the on-target native one:
-# when the recorded compiler changes, drop the objects of the other one (mtime
-# based rules cannot be trusted here: the target's clock is off)
-CXX_STAMP := $(BUILD_DIR)/.cxx
-ifneq ($(shell cat $(CXX_STAMP) 2>/dev/null),$(CXX))
-$(shell mkdir -p $(BUILD_DIR) && printf '%s\n' '$(CXX)' > $(CXX_STAMP) && rm -f $(BUILD_DIR)/*.o)
-endif
-
 LIBCARIBOULITE_SRC   := $(abspath $(CURDIR)/../libcariboulite/src)
 CARIBOULITE_BUILD    ?= $(abspath $(CURDIR)/../libcariboulite/build)
 CARIBOULITE_IIR      := $(CARIBOULITE_BUILD)/src/iir
 USE_IIR              ?= 0
 
-# pkg-config when available, plain -lSoapySDR otherwise
+# SoapySDR discovery: the cross flow passes SOAPY_CFLAGS / SOAPY_LIBDIR (the
+# mirrored target files), everything else falls back to pkg-config, then to a
+# bare -lSoapySDR.
+ifneq ($(strip $(SOAPY_LIBDIR)),)
+    SOAPY_LIBS ?= -L$(SOAPY_LIBDIR) -Wl,-rpath-link,$(SOAPY_LIBDIR) -lSoapySDR
+else
+    SOAPY_LIBS ?= $(shell pkg-config --libs SoapySDR 2>/dev/null || echo -lSoapySDR)
+endif
 SOAPY_CFLAGS ?= $(shell pkg-config --cflags SoapySDR 2>/dev/null)
-SOAPY_LIBS   ?= $(shell pkg-config --libs SoapySDR 2>/dev/null || echo -lSoapySDR)
 # first "Search path:" line of SoapySDRUtil --info, same as the old cmake module did
 MODULE_DIR   ?= $(shell SoapySDRUtil --info 2>/dev/null | awk '/Search path/{print $$3; exit}')
 
@@ -112,16 +111,16 @@ LIBS     = -Wl,--start-group $(CARIBOU_AR) $(IIR_LIB) -Wl,--end-group \
 SOURCES := $(wildcard $(SRC_DIR)/*.cpp)
 HEADERS := $(wildcard $(SRC_DIR)/*.hpp)
 OBJECTS := $(patsubst $(SRC_DIR)/%.cpp,$(BUILD_DIR)/%.o,$(SOURCES)) $(BUILD_DIR)/Version.o
-TARGET_SO := $(BUILD_DIR)/lib$(TARGET).so
+MODULE_SO := $(BUILD_DIR)/lib$(MODULE_NAME).so
 
 .PHONY: all clean install uninstall info check-libcariboulite
 
-all: $(TARGET_SO)
+all: $(MODULE_SO)
 
 # the archives are taken as real prerequisites so that a libcariboulite change
 # relinks the module; the check stays order-only, as a phony prerequisite would
 # be "remade" on every run and would force the link even with nothing to do
-$(TARGET_SO): $(OBJECTS) $(CARIBOU_AR) $(IIR_FILE) | check-libcariboulite
+$(MODULE_SO): $(OBJECTS) $(CARIBOU_AR) $(IIR_FILE) | check-libcariboulite
 	$(CXX) -shared -o $@ $(OBJECTS) $(LDFLAGS) $(LIBS)
 	@echo "==> built $@ (+ $(words $(CARIBOU_AR)) libcariboulite archives)"
 
@@ -137,7 +136,7 @@ $(BUILD_DIR)/Version.o: $(BUILD_DIR)/Version.cpp | $(BUILD_DIR)
 # regenerated when this Makefile changes, but rewritten only if VERSION (or the
 # module name) actually changed, so its mtime stays stable under clock skew
 $(BUILD_DIR)/Version.cpp: Makefile | $(BUILD_DIR)
-	@printf '#include <SoapySDR/Modules.hpp>\nstatic const SoapySDR::ModuleVersion register$(TARGET)Version("$(VERSION)");\n' > $@.new
+	@printf '#include <SoapySDR/Modules.hpp>\nstatic const SoapySDR::ModuleVersion register$(MODULE_NAME)Version("$(VERSION)");\n' > $@.new
 	@if cmp -s $@.new $@ 2>/dev/null; then rm -f $@.new; else mv -f $@.new $@; fi
 
 $(BUILD_DIR)/%.o: $(SRC_DIR)/%.cpp $(HEADERS) | $(BUILD_DIR)
@@ -146,16 +145,16 @@ $(BUILD_DIR)/%.o: $(SRC_DIR)/%.cpp $(HEADERS) | $(BUILD_DIR)
 $(BUILD_DIR):
 	@mkdir -p $(BUILD_DIR)
 
-install: $(TARGET_SO)
+install: $(MODULE_SO)
 	@test -n "$(MODULE_DIR)" || { echo "no SoapySDR module directory: install SoapySDR or set MODULE_DIR"; exit 1; }
 	install -d $(DESTDIR)$(MODULE_DIR)
-	install -m 0755 $(TARGET_SO) $(DESTDIR)$(MODULE_DIR)/
-	@echo "==> installed $(TARGET_SO) in $(DESTDIR)$(MODULE_DIR)"
+	install -m 0755 $(MODULE_SO) $(DESTDIR)$(MODULE_DIR)/
+	@echo "==> installed $(MODULE_SO) in $(DESTDIR)$(MODULE_DIR)"
 
 uninstall:
 	@test -n "$(MODULE_DIR)" || { echo "no SoapySDR module directory: set MODULE_DIR"; exit 1; }
-	rm -f $(DESTDIR)$(MODULE_DIR)/lib$(TARGET).so
-	@echo "==> removed $(DESTDIR)$(MODULE_DIR)/lib$(TARGET).so"
+	rm -f $(DESTDIR)$(MODULE_DIR)/lib$(MODULE_NAME).so
+	@echo "==> removed $(DESTDIR)$(MODULE_DIR)/lib$(MODULE_NAME).so"
 
 info:
 	@echo "CXX            = $(CXX)"

@@ -34,7 +34,8 @@ application.
 Recommended: `scripts/build-standalone.sh flash_fpga` from the repo root - it
 auto-detects the mode (native on the target / any aarch64 machine,
 cross from an x86_64 host), supports `--clean` and `--deploy`
-(scp to `pi@sdrpy`). `scripts/build-flash-fpga.sh` is a shortcut wrapper.
+(scp to `pi@sdrpy`). From the top level, `make flash_fpga` runs it and stages
+the binary into `release/`; `make -C software flash_fpga` builds it only.
 On-target builds run with `-j2` at most (the Pi OOMs with more compiler
 parallelism).
 

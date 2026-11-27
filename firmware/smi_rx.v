@@ -40,10 +40,10 @@ module smi_rx
     reg  [23:0] r_smi_data_in;
     wire [31:0] w_full_smi_word = {i_smi_data_in, r_smi_data_in};
 
-    always @(negedge swe_and_reset)
+    always @(posedge i_smi_swe_srw)
         r_smi_data_in <= {i_smi_data_in, r_smi_data_in[23:8]};
 
-    always @(negedge swe_and_reset)
+    always @(negedge i_rst_b or posedge i_smi_swe_srw)
     begin
         if (i_rst_b == 1'b0) begin
             tx_reg_state <= tx_state_first;

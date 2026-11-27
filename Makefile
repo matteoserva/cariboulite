@@ -28,6 +28,7 @@
 #   make libcariboulite  build + stage libcariboulite (shared and static)
 #   make software/<project>/build/<artifact>  build it only, no staging
 #   make libsoapycariboulite  build + stage the SoapySDR module (SOAPY=0 skips it)
+#   make release/libSoapyCariboulite.so  build it, then stage it as such
 #   make driver       build smi_stream_dev.ko only
 #   make release      re-collect artifacts into release/ (no rebuild)
 #   make clean        clean sub-project outputs + release/
@@ -71,7 +72,11 @@
 #   - libSoapyCariboulite.so cross-compiles too, against the target's SoapySDR
 #     dev files mirrored into rpi-sysroot/ (FETCH=1 / F=1 forces a re-sync, and
 #     scripts/build-soapycariboulite.sh --fetch does the same on its own). The
-#     target needs libsoapysdr-dev installed. The module links the static
+#     target needs libsoapysdr-dev installed. Like every other software/ artifact
+#     it is built here through software/Makefile (--no-install) and staged by the
+#     release/libSoapyCariboulite.so target, so 'make libsoapycariboulite',
+#     'make libSoapyCariboulite.so' and 'make release/libSoapyCariboulite.so'
+#     all follow the same pattern as the rest. The module links the static
 #     libcariboulite archives and gets a '$ORIGIN' RUNPATH, so release/ is a
 #     self-contained SoapySDR plugin directory:
 #       release/launch_soapy_server.sh   (also staged into release/)
@@ -102,6 +107,7 @@ KO_SRC     := driver/build/smi_stream_dev.ko
         software/libcariboulite/build/libcariboulite.so \
         software/flash_fpga/build/flash_fpga software/tx_test/build/tx_test \
         software/rx_test/build/rx_test \
+        software/libsoapycariboulite/build/libSoapyCariboulite.so \
         flash_fpga tx_test rx_test libsoapycariboulite libSoapyCariboulite.so driver help
 
 # SOAPY=0 skips the SoapySDR module (e.g. no target to read the SoapySDR dev files from)
@@ -170,12 +176,19 @@ release/rx_test: software/rx_test/build/rx_test | release_dir
 
 
 # the SoapySDR module: built against the SoapySDR dev files mirrored from the
-# target into rpi-sysroot/, linked with a '$ORIGIN' RUNPATH and staged into
-# release/ as release/libSoapyCariboulite.so. Needs the libcariboulite archives.
+# target into rpi-sysroot/ (software/Makefile turns FETCH=1 / F=1 into --fetch),
+# linked with a '$ORIGIN' RUNPATH and staged flat into release/, which then works
+# as a SoapySDR plugin directory. It needs the libcariboulite build tree, hence
+# the order-only prerequisite: build-libcariboulite.sh aborts on its lock rather
+# than wait, so the two must not run at the same time under 'make -j'.
 # 'make libSoapyCariboulite.so' works as an alias.
-libsoapycariboulite: libcariboulite | release_dir
-	$(SCRIPTS)/build-soapycariboulite.sh --prefix $(RELEASE_DIR) \
-		$(if $(filter 1 y yes on,$(FETCH) $(F)),--fetch)
+libsoapycariboulite: release/libSoapyCariboulite.so
+
+software/libsoapycariboulite/build/libSoapyCariboulite.so: | software/libcariboulite/build/libcariboulite.so
+	$(MAKE) -C software libsoapycariboulite
+
+release/libSoapyCariboulite.so: software/libsoapycariboulite/build/libSoapyCariboulite.so | release_dir
+	@cp -f software/libsoapycariboulite/build/libSoapyCariboulite.so $@
 
 libSoapyCariboulite.so: libsoapycariboulite
 

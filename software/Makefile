@@ -12,7 +12,8 @@
 #   make tx_test         TX stream tester       (software/tx_test)
 #   make rx_test         RX stream tester       (software/rx_test)
 #   make libcariboulite  C/C++ API library      (libcariboulite/build/libcariboulite.so + .a)
-#   make libsoapycariboulite  SoapySDR module   (needs the libcariboulite archives)
+#   make libsoapycariboulite  SoapySDR module   (libsoapycariboulite/build/libSoapyCariboulite.so;
+#                       needs the libcariboulite build tree, built first)
 #   make clean           remove all the build/ directories
 #
 # Variables (read from the environment by the scripts):

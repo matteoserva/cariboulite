@@ -266,13 +266,11 @@ make -C "$MODULE_DIR" -j"$JOBS" \
 
 SO="$BUILD_DIR/libSoapyCariboulite.so"
 [ -f "$SO" ] || die "build finished but $SO is missing"
-file "$SO" >&2
 # build/ is shared with the target's native build: refuse to stage a module that
 # was not produced for aarch64
 arch="ARM aarch64"
 [ "$MODE" = native ] && arch="$(uname -m | sed 's/^aarch64$/ARM aarch64/;s/^x86_64$/x86-64/')"
 file "$SO" | grep -q "$arch" || die "$SO is not a $arch module -- stale build tree (run with --clean)"
-"${CROSS_COMPILE_PREFIX}readelf" -d "$SO" 2>/dev/null | grep -E 'NEEDED|RPATH|RUNPATH' | sed 's/^/    /' || true
 
 if [ "$STAGE" -eq 0 ]; then
     say "==> built: $SO (staging skipped)"

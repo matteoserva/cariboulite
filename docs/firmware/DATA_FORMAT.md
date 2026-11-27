@@ -37,7 +37,7 @@ sample[31:0] = sample[31:0] & 0xfff8fff8
 
 # software
 
-This is the desired format: pair of int16_t, left aligned. with 3 LSB unused for each int16_y, little endian
+This is the format: pair of int16_t, left aligned. with 3 LSB unused for each int16_y, little endian
 
 array of
 ```

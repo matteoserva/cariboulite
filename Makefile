@@ -54,7 +54,7 @@
 #     way: the helper executables and the libzmq based production/LCD sources
 #     stay out, so no external aarch64 library is needed on the host.
 #     release/ only gets libcariboulite.so, no headers are copied: the internal
-#     static archives stay in software/libcariboulite/build-aarch64,
+#     static archives stay in software/libcariboulite/build,
 #     which is what libsoapycariboulite points CARIBOULITE_BUILD at.
 #   - libSoapyCariboulite.so cross-compiles too, against the target's SoapySDR
 #     dev files mirrored into rpi-sysroot/ (FETCH=1 / F=1 forces a re-sync, and
@@ -67,7 +67,12 @@
 #     libstdc++ symbols are newer on the host than on the target (C23 strtol
 #     redirects, iostream library init), so it still loads on the Pi.
 #   - on-target builds of the full software/ stack are NOT part of this
-#     Makefile (they must run on the Pi; see README / AGENTS.md).
+#     Makefile (they must run on the Pi; see README / AGENTS.md). They reuse the
+#     same <project>/build directories: both flows produce aarch64 objects and
+#     the tree is one and the same folder through the NAS mount. Whoever gets
+#     there first owns it; scripts/cmake-config.sh (cmake) and the CXX stamp of
+#     software/libsoapycariboulite/Makefile (make) detect a tree left by the
+#     other machine and build it again instead of mixing objects.
 #
 
 REPO_ROOT  := $(shell pwd)
@@ -77,15 +82,11 @@ TARGET     ?= pi@sdrpy
 FETCH      ?= 0
 JOBS       ?= $(shell nproc)
 
-# driver/build-host copies are re-stamped from these:
-KO_SRC     := driver/build-host/smi_stream_dev.ko
-BIN_SRC    := software/flash_fpga/build-aarch64/flash_fpga
-TX_SRC     := software/tx_test/build-aarch64/tx_test
-RX_SRC     := software/rx_test/build-aarch64/rx_test
-# on a native (aarch64) host, build-standalone.sh uses build/ instead:
-BIN_NATIVE := software/flash_fpga/build/flash_fpga
-TX_NATIVE  := software/tx_test/build/tx_test
-RX_NATIVE  := software/rx_test/build/rx_test
+# build outputs are re-stamped into release/ from these:
+KO_SRC     := driver/build/smi_stream_dev.ko
+BIN_SRC    := software/flash_fpga/build/flash_fpga
+TX_SRC     := software/tx_test/build/tx_test
+RX_SRC     := software/rx_test/build/rx_test
 
 .PHONY: all release release_dir clean firmware firmware/top.bin flash_fpga tx_test rx_test libcariboulite libsoapycariboulite libSoapyCariboulite.so driver help
 
@@ -99,12 +100,9 @@ endif
 all: release
 
 release: $(ARTIFACTS) release/top.bin | release_dir
-	@u=$$(for f in $(BIN_SRC) $(BIN_NATIVE); do [ -x "$$f" ] && { echo "$$f"; break; }; done); \
-		 [ -n "$$u" ] || { echo "flash_fpga binary missing"; exit 1; }; cp -f "$$u" $(RELEASE_DIR)/flash_fpga
-	@u=$$(for f in $(TX_SRC) $(TX_NATIVE); do [ -x "$$f" ] && { echo "$$f"; break; }; done); \
-		 [ -n "$$u" ] || { echo "tx_test binary missing"; exit 1; }; cp -f "$$u" $(RELEASE_DIR)/tx_test
-	@u=$$(for f in $(RX_SRC) $(RX_NATIVE); do [ -x "$$f" ] && { echo "$$f"; break; }; done); \
-		 [ -n "$$u" ] || { echo "rx_test binary missing"; exit 1; }; cp -f "$$u" $(RELEASE_DIR)/rx_test
+	@[ -x $(BIN_SRC) ] || { echo "flash_fpga binary missing"; exit 1; }; cp -f $(BIN_SRC) $(RELEASE_DIR)/flash_fpga
+	@[ -x $(TX_SRC) ] || { echo "tx_test binary missing"; exit 1; }; cp -f $(TX_SRC) $(RELEASE_DIR)/tx_test
+	@[ -x $(RX_SRC) ] || { echo "rx_test binary missing"; exit 1; }; cp -f $(RX_SRC) $(RELEASE_DIR)/rx_test
 	@[ -f $(KO_SRC) ] || { echo "driver module missing"; exit 1; }; cp -f $(KO_SRC) $(RELEASE_DIR)/
 	@cp -f $(SCRIPTS)/reload_kernel_module.sh $(RELEASE_DIR)/reload_kernel_module.sh
 	@cp -f $(SCRIPTS)/launch_soapy_server.sh $(RELEASE_DIR)/launch_soapy_server.sh

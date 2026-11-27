@@ -10,7 +10,8 @@
 # SoapySDR has to be installed where this builds natively; from the host,
 # scripts/build-soapycariboulite.sh mirrors the target's SoapySDR headers and
 # libSoapySDR.so into rpi-sysroot/ and cross-builds this against them, staging
-# the result as release/libSoapyCariboulite.so (BUILD_DIR=build-aarch64).
+# the result as release/libSoapyCariboulite.so (same build/ directory: the
+# module is aarch64 either way, and host and target share this folder).
 #
 # Targets:
 #   make [all]      build build/libSoapyCariboulite.so
@@ -22,8 +23,8 @@
 # Variables:
 #   CXX=...             compiler (default g++, or $(CROSS_COMPILE)g++)
 #   CROSS_COMPILE=...   prefix for a cross build
-#   BUILD_DIR=...       build directory (default build, use build-aarch64
-#                       for the host cross build driven by ../../Makefile)
+#   BUILD_DIR=...       build directory (default build, the one used by both
+#                       the host cross build and the on-target native build)
 #   CARIBOULITE_BUILD=  libcariboulite build dir (default ../libcariboulite/build)
 #   USE_IIR=1           build the RX digital filters below the 200 kHz analog
 #                       floor; needs the iir1 library (the vendored
@@ -50,6 +51,14 @@ CROSS_COMPILE ?=
 # make predefines CXX=g++, so '?=' would never fire: only replace the default
 ifeq ($(origin CXX),default)
 CXX := $(CROSS_COMPILE)g++
+endif
+
+# the same build/ tree serves the host cross build and the on-target native one:
+# when the recorded compiler changes, drop the objects of the other one (mtime
+# based rules cannot be trusted here: the target's clock is off)
+CXX_STAMP := $(BUILD_DIR)/.cxx
+ifneq ($(shell cat $(CXX_STAMP) 2>/dev/null),$(CXX))
+$(shell mkdir -p $(BUILD_DIR) && printf '%s\n' '$(CXX)' > $(CXX_STAMP) && rm -f $(BUILD_DIR)/*.o)
 endif
 
 LIBCARIBOULITE_SRC   := $(abspath $(CURDIR)/../libcariboulite/src)

@@ -13,10 +13,13 @@
 # Modes (auto-detected from the host architecture):
 #   - on the target / any aarch64 machine: native cmake build
 #   - on an x86_64 host: cross build with gcc-aarch64-linux-gnu
+#   Both modes use the same software/<tool>/build tree: the output is aarch64
+#   either way, and the folder is shared between host and target (NAS mount).
+#   scripts/cmake-config.sh re-configures from scratch when the cached tree was
+#   written by the other machine.
 #
 # Result:
-#   software/<tool>/build/flash_fpga            (native)
-#   software/<tool>/build-aarch64/tx_test       (cross)
+#   software/<tool>/build/flash_fpga
 #
 # Usage: scripts/build-standalone.sh [tool...] [options]
 #        scripts/build-standalone.sh all
@@ -86,7 +89,7 @@ done
 
 if [ "$CLEAN" -eq 1 ]; then
     for t in "${TOOLS[@]}"; do
-        rm -rf "$REPO_ROOT/software/$t/build" "$REPO_ROOT/software/$t/build-aarch64"
+        rm -rf "$REPO_ROOT/software/$t/build"
     done
     say "==> cleaned ${TOOLS[*]} build directories"
     exit 0
@@ -112,21 +115,28 @@ if [ "$MODE" = "cross" ]; then
         "cross compiler $CC not found -- install gcc-aarch64-linux-gnu (apt install), or build natively on the target"
 fi
 
+# build/ holds either a cross or a native build; both must end up aarch64 for
+# the target to be able to run what release/ ships
+want_arch() {
+    if [ "$MODE" = "cross" ]; then printf 'ARM aarch64'
+    else uname -m | sed 's/^x86_64$/x86-64/;s/^aarch64$/ARM aarch64/'
+    fi
+}
+
 for t in "${TOOLS[@]}"; do
     TOOL_DIR="$REPO_ROOT/software/$t"
     [ -f "$TOOL_DIR/CMakeLists.txt" ] || die "tool project not found: $TOOL_DIR"
+    BUILD_DIR="$TOOL_DIR/build"
 
     if [ "$MODE" = "cross" ]; then
-        BUILD_DIR="$TOOL_DIR/build-aarch64"
         say "==> cross-building $t for aarch64 with $CC"
-        cmake -S "$TOOL_DIR" -B "$BUILD_DIR" \
+        "$SCRIPT_DIR/cmake-config.sh" "$TOOL_DIR" "$BUILD_DIR" \
               -DCMAKE_TOOLCHAIN_FILE="$TOOL_DIR/aarch64-toolchain.cmake" \
               -DCROSS_COMPILE="$CROSS_COMPILE_PREFIX"
         JOBS="$(nproc)"
     else
-        BUILD_DIR="$TOOL_DIR/build"
         say "==> natively building $t on $(uname -m) (-j$MAKE_JOBS)"
-        cmake -S "$TOOL_DIR" -B "$BUILD_DIR"
+        "$SCRIPT_DIR/cmake-config.sh" "$TOOL_DIR" "$BUILD_DIR"
         JOBS="$MAKE_JOBS"
     fi
     cmake --build "$BUILD_DIR" -j"$JOBS"
@@ -135,6 +145,9 @@ for t in "${TOOLS[@]}"; do
     [ -x "$BIN" ] || die "build finished but $BIN is missing"
     say "==> built: $BIN"
     file "$BIN" >&2
+    arch="$(want_arch)"
+    file "$BIN" | grep -q "$arch" || \
+        die "$BIN is not a $arch binary -- stale build tree (scripts/build-standalone.sh $t --clean, then rebuild)"
 
     if [ "$DEPLOY" -eq 1 ]; then
         say "==> deploying $t to $DEPLOY_HOST"

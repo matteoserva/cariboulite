@@ -1,8 +1,9 @@
 # CMake toolchain file for cross-compiling rx_test to aarch64
 # (the Raspberry Pi OS 64-bit userland on the cariboulite target).
 #
-# Used by scripts/build-standalone.sh, or manually:
-#   cmake -B build-aarch64 -DCMAKE_TOOLCHAIN_FILE=aarch64-toolchain.cmake
+# Used by scripts/build-standalone.sh (into ./build, the same directory the
+# on-target native build uses), or manually:
+#   cmake -B build -DCMAKE_TOOLCHAIN_FILE=aarch64-toolchain.cmake
 #
 # Host requirement (Debian/Ubuntu): gcc-aarch64-linux-gnu
 # (pulls in libc6-dev-arm64-cross, which is all this tool needs -

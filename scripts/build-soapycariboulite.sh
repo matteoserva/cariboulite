@@ -18,12 +18,16 @@
 # --fetch re-syncs them, e.g. after a SoapySDR upgrade on the target.
 #
 # Modes (auto-detected from the host architecture, like the other scripts):
-#   native (aarch64 host / the target itself): software/libsoapycariboulite/build
-#     uses the locally installed SoapySDR (pkg-config), no fetch
-#   cross  (x86_64 host, gcc-aarch64-linux-gnu): .../build-aarch64
+#   native (aarch64 host / the target itself): uses the locally installed
+#     SoapySDR (pkg-config), no fetch
+#   cross  (x86_64 host, gcc-aarch64-linux-gnu): compiles against the
+#     SoapySDR dev files mirrored into rpi-sysroot/
+#   Both modes use the same software/libsoapycariboulite/build tree: the module
+#   is aarch64 either way and the folder is shared between host and target.
+#   The Makefile recompiles everything when CXX changes.
 #
 # The module links the static archives left by the libcariboulite build
-# (CARIBOULITE_BUILD=../libcariboulite/build-aarch64 in cross mode), so no
+# (CARIBOULITE_BUILD=../libcariboulite/build), so no
 # libcariboulite.so is needed at link time. The link still carries a
 # '-rpath,$ORIGIN' RUNPATH: release/ is flat, so any sibling library the module
 # ends up needing resolves from release/ itself, without LD_LIBRARY_PATH.
@@ -98,8 +102,8 @@ while [ $# -gt 0 ]; do
 done
 
 if [ "$CLEAN" -eq 1 ]; then
-    rm -rf "$MODULE_DIR/build" "$MODULE_DIR/build-aarch64"
-    say "==> cleaned libsoapycariboulite build directories"
+    rm -rf "$MODULE_DIR/build"
+    say "==> cleaned libsoapycariboulite build directory"
     exit 0
 fi
 
@@ -219,8 +223,8 @@ if [ "$MODE" = "cross" ]; then
     fi
     soapy_sysroot_ok || die "no aarch64 SoapySDR in $SYSROOT"
     say "==> cross-building libSoapyCariboulite for aarch64 with $CXX"
-    BUILD_DIR="$MODULE_DIR/build-aarch64"
-    CARIBOU_BUILD="${CARIBOULITE_BUILD:-$REPO_ROOT/software/libcariboulite/build-aarch64}"
+    BUILD_DIR="$MODULE_DIR/build"
+    CARIBOU_BUILD="${CARIBOULITE_BUILD:-$REPO_ROOT/software/libcariboulite/build}"
     MAKE_ARGS=(
         "CROSS_COMPILE=$CROSS_COMPILE_PREFIX"
         "SOAPY_CFLAGS=-I$SOAPY_INCLUDE"
@@ -263,6 +267,11 @@ make -C "$MODULE_DIR" -j"$JOBS" \
 SO="$BUILD_DIR/libSoapyCariboulite.so"
 [ -f "$SO" ] || die "build finished but $SO is missing"
 file "$SO" >&2
+# build/ is shared with the target's native build: refuse to stage a module that
+# was not produced for aarch64
+arch="ARM aarch64"
+[ "$MODE" = native ] && arch="$(uname -m | sed 's/^aarch64$/ARM aarch64/;s/^x86_64$/x86-64/')"
+file "$SO" | grep -q "$arch" || die "$SO is not a $arch module -- stale build tree (run with --clean)"
 "${CROSS_COMPILE_PREFIX}readelf" -d "$SO" 2>/dev/null | grep -E 'NEEDED|RPATH|RUNPATH' | sed 's/^/    /' || true
 
 if [ "$STAGE" -eq 0 ]; then

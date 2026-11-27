@@ -10,11 +10,11 @@
 #   1. make sure the sysroot headers exist (auto-fetch when missing)
 #   2. swap the target-arch kbuild host tools (fixdep, modpost) copied from
 #      the target for native ones vendored in scripts/kbuild-host-tools/
-#   3. mirror the driver sources into driver/build-host/ and drop a plain
+#   3. mirror the driver sources into driver/build/ and drop a plain
 #      kbuild Makefile there (same as the on-target CMake flow produces)
 #   4. make -C <sysroot build dir> ARCH=.. CROSS_COMPILE=.. CC=.. M=.. modules
 #
-# Result: driver/build-host/smi_stream_dev.ko
+# Result: driver/build/smi_stream_dev.ko
 #
 # Usage: scripts/build-driver.sh [-f|--fetch] [-c|--clean] [-v|--verbose]
 
@@ -25,7 +25,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 
 DRIVER_DIR="$REPO_ROOT/driver"
-OUT_DIR="$DRIVER_DIR/build-host"
+OUT_DIR="$DRIVER_DIR/build"
 ENVFILE="$REPO_ROOT/rpi-sysroot/kernel-headers.env"
 FETCH=0
 CLEAN=0
@@ -126,6 +126,13 @@ if [ -d "$KBUILD_SCRIPTS" ] && [ -n "${CROSS_COMPILE:-}" ]; then
 fi
 
 # --- 3. module build dir ------------------------------------------------------------------------
+# driver/build is also the target's own kernel-module tree (driver/install.sh +
+# CMakeLists.txt): never mix the two
+if [ -e "$OUT_DIR/CMakeCache.txt" ] || [ -d "$OUT_DIR/CMakeFiles" ]; then
+    say "==> $OUT_DIR holds the target's cmake tree -- removing it"
+    rm -rf "$OUT_DIR"
+fi
+
 say "==> preparing $OUT_DIR"
 mkdir -p "$OUT_DIR"
 cp -f "$DRIVER_DIR"/*.c "$DRIVER_DIR"/*.h "$OUT_DIR/"
@@ -151,6 +158,8 @@ say "    module : $KO"
 say "           $(file "$KO")"
 ver=$(modinfo -F vermagic "$KO" 2>/dev/null || true)
 [ -n "$ver" ] && say "    vermagic: $ver"
+# marks the tree as host-built: the on-target cmake flow refuses to reuse it
+printf '%s\n' "$(uname -n)" > "$OUT_DIR/.host-cross"
 say ""
 say "Deploy to the target with:"
 say "    scp $KO ${TARGET:-pi@sdrpy}:~/ && ssh ${TARGET:-pi@sdrpy} 'sudo insmod ~/smi_stream_dev.ko'"

@@ -45,11 +45,15 @@ Manually:
 cmake -S software/flash_fpga -B software/flash_fpga/build
 cmake --build software/flash_fpga/build -j
 
-# on an x86_64 host (needs: apt install cmake gcc-aarch64-linux-gnu)
-cmake -S software/flash_fpga -B software/flash_fpga/build-aarch64 \
+# on an x86_64 host (needs: apt install cmake gcc-aarch64-linux-gnu), same build/
+cmake -S software/flash_fpga -B software/flash_fpga/build \
       -DCMAKE_TOOLCHAIN_FILE=software/flash_fpga/aarch64-toolchain.cmake
-cmake --build software/flash_fpga/build-aarch64 -j
+cmake --build software/flash_fpga/build -j
 ```
+
+Both flows use `build/` (the output is aarch64 either way, and host and target
+see the same folder). A cache written by the other machine is not reusable:
+`scripts/cmake-config.sh` detects that and starts over, by hand delete `build/`.
 
 Only libc + pthread are linked, so the cross build needs no target
 sysroot - the Debian `gcc-aarch64-linux-gnu` package is enough.

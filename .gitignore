@@ -51,12 +51,11 @@ Module.symvers
 Mkfile.old
 dkms.conf
 
-# build directories
+# build directories (one shared "build" per project: the host cross build and
+# the target's native build use the same tree, scripts/cmake-config.sh
+# re-configures it when the cache comes from the other machine)
 installations
-build
-build-host/
-build-rpi/
-build-aarch64/
+build/
 
 # local cross-build sysroot (rsync'd from the target by scripts/fetch-kernel-headers.sh
 # and scripts/build-soapycariboulite.sh: kernel headers + SoapySDR dev files)

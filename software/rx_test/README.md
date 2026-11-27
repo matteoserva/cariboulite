@@ -139,8 +139,12 @@ Manually:
 cmake -S software/rx_test -B software/rx_test/build
 cmake --build software/rx_test/build -j2
 
-# on an x86_64 host (needs: apt install cmake gcc-aarch64-linux-gnu)
-cmake -S software/rx_test -B software/rx_test/build-aarch64 \
+# on an x86_64 host (needs: apt install cmake gcc-aarch64-linux-gnu), same build/
+cmake -S software/rx_test -B software/rx_test/build \
       -DCMAKE_TOOLCHAIN_FILE=software/rx_test/aarch64-toolchain.cmake
-cmake --build software/rx_test/build-aarch64 -j
+cmake --build software/rx_test/build -j
 ```
+
+`build/` is shared by the two flows: a cache written on the other machine is not
+reusable, `scripts/cmake-config.sh` wipes and re-configures it (delete `build/`
+when configuring by hand).

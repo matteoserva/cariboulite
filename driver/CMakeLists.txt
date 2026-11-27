@@ -26,6 +26,12 @@ message(STATUS "Kernel release: ${KERNEL_RELEASE}")
 message(STATUS "Kernel headers: ${KERNELHEADERS_DIR}")
 
 function(compile_module obj)
+    # scripts/build-driver.sh cross-builds in this same directory from the host
+    if (EXISTS ${CMAKE_CURRENT_BINARY_DIR}/.host-cross)
+        message(FATAL_ERROR
+            "${CMAKE_CURRENT_BINARY_DIR} holds kernel objects built by the host "
+            "(scripts/build-driver.sh). Remove it before building here: rm -rf ${CMAKE_CURRENT_BINARY_DIR}")
+    endif()
     set(TARGET_NAME ${obj})
     add_custom_target(${TARGET_NAME} ALL cp -f ${CMAKE_CURRENT_SOURCE_DIR}/*.c ${CMAKE_CURRENT_SOURCE_DIR}/*.h ${CMAKE_CURRENT_BINARY_DIR}/
         COMMAND echo "compiling module ${obj}.ko...")

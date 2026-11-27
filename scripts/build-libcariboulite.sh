@@ -9,7 +9,12 @@
 #
 # Modes (auto-detected from the host architecture, like build-standalone.sh):
 #   native (aarch64 host / the target itself): software/libcariboulite/build
-#   cross  (x86_64 host, gcc-aarch64-linux-gnu): software/libcariboulite/build-aarch64
+#   cross  (x86_64 host, gcc-aarch64-linux-gnu): the same build tree
+#
+# There is a single build/ directory: both modes produce aarch64 objects and the
+# folder is shared between host and target through the NAS mount. When the cached
+# tree comes from the other machine, scripts/cmake-config.sh wipes and
+# re-configures it.
 #
 # The cross flow builds the library targets only: the helper executables
 # (-DCARIBOULITE_BUILD_APPS=OFF) and the libzmq based LCD / production
@@ -27,7 +32,7 @@
 #
 # libsoapycariboulite (target-only) links the internal archives; point it at
 # this build tree, which keeps the layout it expects:
-#   make CARIBOULITE_BUILD=$HOME/cariboulite/software/libcariboulite/build-aarch64
+#   make CARIBOULITE_BUILD=$HOME/cariboulite/software/libcariboulite/build
 #
 # Host cross deps: apt install cmake gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
 #
@@ -87,8 +92,8 @@ while [ $# -gt 0 ]; do
 done
 
 if [ "$CLEAN" -eq 1 ]; then
-    rm -rf "$LIB_DIR/build" "$LIB_DIR/build-aarch64"
-    say "==> cleaned libcariboulite build directories"
+    rm -rf "$LIB_DIR/build"
+    say "==> cleaned libcariboulite build directory"
     exit 0
 fi
 
@@ -115,6 +120,8 @@ elif [ "$MODE" = "cross" ]; then
     CMAKE_ARGS+=(-DCARIBOULITE_BUILD_APPS=OFF -DCARIBOULITE_BUILD_ZMQ=OFF)
 fi
 
+BUILD_DIR="$LIB_DIR/build"
+
 if [ "$MODE" = "cross" ]; then
     CC="${CROSS_COMPILE_PREFIX}gcc"
     CXX="${CROSS_COMPILE_PREFIX}g++"
@@ -122,17 +129,15 @@ if [ "$MODE" = "cross" ]; then
         "cross compiler $CC not found -- install gcc-aarch64-linux-gnu (apt install), or build natively on the target"
     command -v "$CXX" >/dev/null || die \
         "cross compiler $CXX not found -- install g++-aarch64-linux-gnu (apt install)"
-    BUILD_DIR="$LIB_DIR/build-aarch64"
     say "==> cross-building libcariboulite for aarch64 with $CC / $CXX"
-    cmake -S "$LIB_DIR" -B "$BUILD_DIR" \
+    "$SCRIPT_DIR/cmake-config.sh" "$LIB_DIR" "$BUILD_DIR" \
           -DCMAKE_TOOLCHAIN_FILE="$LIB_DIR/aarch64-toolchain.cmake" \
           -DCROSS_COMPILE="$CROSS_COMPILE_PREFIX" \
           "${CMAKE_ARGS[@]}"
     JOBS="$(nproc)"
 else
-    BUILD_DIR="$LIB_DIR/build"
     say "==> natively building libcariboulite on $(uname -m) (-j$MAKE_JOBS)"
-    cmake -S "$LIB_DIR" -B "$BUILD_DIR" "${CMAKE_ARGS[@]+"${CMAKE_ARGS[@]}"}"
+    "$SCRIPT_DIR/cmake-config.sh" "$LIB_DIR" "$BUILD_DIR" "${CMAKE_ARGS[@]+"${CMAKE_ARGS[@]}"}"
     JOBS="$MAKE_JOBS"
 fi
 
@@ -145,6 +150,11 @@ fi
 SO="$BUILD_DIR/libcariboulite.so"
 [ -f "$SO" ] || die "build finished but $SO is missing"
 file "$SO" >&2
+# build/ is shared with the target's native build: refuse to stage a library
+# that was not produced for aarch64
+arch="ARM aarch64"
+[ "$MODE" = native ] && arch="$(uname -m | sed 's/^aarch64$/ARM aarch64/;s/^x86_64$/x86-64/')"
+file "$SO" | grep -q "$arch" || die "$SO is not a $arch library -- stale build tree (run with --clean)"
 # the archive is not staged: libsoapycariboulite links it from the build tree
 AR="$BUILD_DIR/libcariboulite.a"
 [ -f "$AR" ] || die "build finished but $AR is missing"

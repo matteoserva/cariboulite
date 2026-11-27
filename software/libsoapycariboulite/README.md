@@ -9,7 +9,7 @@ which compiles against the SoapySDR dev files mirrored from the target into
 
 ```
 cmake -S ../libcariboulite -B ../libcariboulite/build && cmake --build ../libcariboulite/build -j2
-make CARIBOULITE_BUILD=../libcariboulite/build          # or build-aarch64 when cross built
+make CARIBOULITE_BUILD=../libcariboulite/build                          # the default
 sudo make install                                       # or run with SOAPY_SDR_PLUGIN_PATH=<this>/build
 
 # from the host (see ../../AGENTS.md), the module lands in release/:
@@ -28,6 +28,10 @@ the Pi's. The sources therefore parse integers by hand instead of `atoi`/`strtol
 (glibc >= 2.38 redirects them to the C23 `__isoc23_*` symbols) and stay away from
 `<iostream>`/`<sstream>` (libstdc++ >= 14 needs `ios_base_library_init` at load time).
 Those symbols do not exist on the target, and the module would fail to `dlopen()`.
+
+`build/` is shared by both flows (host cross, target native). The Makefile records the
+`CXX` it built with in `build/.cxx` and rebuilds every object when that changes, so a
+tree left by the other machine is never relinked as is.
 
 ## The optional iir1 dependency (`USE_IIR`)
 

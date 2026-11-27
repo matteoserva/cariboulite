@@ -55,6 +55,7 @@ dkms.conf
 # configured it, so it is cleaned before the other machine builds)
 installations
 build/
+build-*/
 
 # local cross-build sysroot (rsync'd from the target by
 # scripts/fetch-kernel-headers.sh and scripts/fetch-soapysdr.sh: kernel headers +

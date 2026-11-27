@@ -211,21 +211,15 @@ int Cariboulite::activateStream(SoapySDR::Stream *stream,
     stream->stall_ms = 0;
     stream->activateStream(1);
     int ret = cariboulite_radio_activate_channel(radio, stream->getInnerStreamType(), true);
-    // activating the TX channel re-writes the whole modem TX control register
-    // block, PA level included: re-apply the power the client asked for.
-    // get_tx_power overwrites radio->tx_power with the measured level, so the
-    // requested value is kept aside before the readback.
     if (stream->getInnerStreamType() == cariboulite_channel_dir_tx)
     {
-        int requested_dbm = radio->tx_power;
         int actual_dbm = 0;
         cariboulite_radio_get_tx_power(radio, &actual_dbm);
-        cariboulite_radio_set_tx_power(radio, requested_dbm);
         SoapySDR_logf(SOAPY_SDR_INFO,
             "TX on: %s channel, %.0f Hz, %.0f sps, PA at %d dBm (requested %d)",
             radio->type == cariboulite_channel_s1g ? "S1G" : "HiF",
             radio->requested_rf_frequency, getSampleRate(SOAPY_SDR_TX, 0),
-            actual_dbm, requested_dbm);
+            actual_dbm, radio->tx_power);
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
     if (ret != 0)

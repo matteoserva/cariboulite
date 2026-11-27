@@ -129,9 +129,13 @@ void Cariboulite::setGain(const int direction, const size_t channel, const doubl
     }
     else if (direction == SOAPY_SDR_TX)
     {
-        // the TX gain is the carrier output power in dBm, the same scale as
-        // tx_test -g: setting 0 must give 0 dBm, not the minimum of the range
-        cariboulite_radio_set_tx_power(radio, (int)lrint(value));
+        // TX gain is the carrier output power in dBm, the same scale as tx_test -g
+        int dbm = (int)lrint(value);
+        int actual_dbm = 0;
+
+        cariboulite_radio_set_tx_power(radio, dbm);
+        cariboulite_radio_get_tx_power(radio, &actual_dbm);
+        SoapySDR_logf(SOAPY_SDR_INFO, "TX power set to %d dBm, PA now at %d dBm", dbm, actual_dbm);
     }
 }
 
@@ -175,11 +179,11 @@ SoapySDR::Range Cariboulite::getGainRange(const int direction, const size_t chan
         return SoapySDR::Range(0.0, 23.0*3.0);
     }
 
-    // TX: the legal output power of this channel, in dBm
+    // TX: the legal output power of this channel, in dBm (as tx_test -g)
     if (radio->type == cariboulite_channel_s1g)
-        return SoapySDR::Range(-14.0, 14.0);
+        return SoapySDR::Range(-14.0, 14.0, 1.0);
 
-    return SoapySDR::Range(-12.0, 14.0);
+    return SoapySDR::Range(-12.0, 14.0, 1.0);
 }
 
 //========================================================
@@ -461,9 +465,6 @@ void Cariboulite::setBandwidth( const int direction, const size_t channel, const
     else if (direction == SOAPY_SDR_TX)
     {
         cariboulite_radio_set_tx_bandwidth(radio, convertTxBandwidth(modem_bw));
-        // set_tx_bandwidth rewrites the PA control as a raw register, undo the
-        // side effect so that the power the client asked for survives
-        cariboulite_radio_set_tx_power(radio, radio->tx_power);
     }
 }
 

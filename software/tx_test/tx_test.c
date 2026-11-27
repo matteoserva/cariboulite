@@ -609,7 +609,7 @@ int main(int argc, char *argv[])
         cariboulite_radio_set_tx_samp_cutoff(state.radio, cariboulite_radio_rx_sample_rate_4000khz, cariboulite_radio_rx_f_cut_0_75_half_fs);
     }
 
-    /* must come after the cutoff setter above: it rewrites the PA register raw */
+    /* last so that the printed readback matches the command line */
     cariboulite_radio_set_tx_power(state.radio, state.gain);
 
     // read back what the hardware ended up with; the getters are the only

@@ -391,45 +391,61 @@ int cariboulite_radio_get_rx_sample_rate_flt(cariboulite_radio_state_st* radio, 
 }
 
 //=========================================================================
+// legal output power of each channel, in dBm
+static int cariboulite_radio_tx_dbm_clamp(cariboulite_channel_en type, int tx_power_dbm)
+{
+    int lo = (type == cariboulite_channel_s1g) ? -14 : -12;
+
+    if (tx_power_dbm < lo) return lo;
+    if (tx_power_dbm > 14) return 14;
+    return tx_power_dbm;
+}
+
+//=========================================================================
+// dBm -> the 5 bit modem TX_POWER field: measured fits of this board's PA
+static int cariboulite_radio_tx_dbm_to_ctrl(cariboulite_channel_en type, int tx_power_dbm)
+{
+    float x = (float)cariboulite_radio_tx_dbm_clamp(type, tx_power_dbm);
+    float model;
+
+    if (type == cariboulite_channel_s1g)
+        model = roundf(0.001502f*x*x*x + 0.020549f*x*x + 0.991045f*x + 13.727758f);
+    else
+        model = roundf(0.000710f*x*x*x*x + 0.010521f*x*x*x + 0.015169f*x*x + 0.914333f*x + 12.254084f);
+
+    if (model < 0) model = 0;
+    if (model > 31) model = 31;
+    return (int)model;
+}
+
+//=========================================================================
+// inverse of the fit above: the dBm level that would have written this field.
+// Inverting rather than fitting separately keeps a get/set pair from walking the
+// PA away from the level the caller asked for.
+static int cariboulite_radio_tx_ctrl_to_dbm(cariboulite_channel_en type, int tx_power_ctrl)
+{
+    int best_dbm = 0, best_err = 0x7fffffff;
+    int lo = cariboulite_radio_tx_dbm_clamp(type, -1000);
+
+    for (int dbm = lo; dbm <= 14; dbm++)
+    {
+        int err = abs(cariboulite_radio_tx_dbm_to_ctrl(type, dbm) - tx_power_ctrl);
+        if (err < best_err) { best_err = err; best_dbm = dbm; }
+    }
+    return best_dbm;
+}
+
+//=========================================================================
 int cariboulite_radio_set_tx_power(cariboulite_radio_state_st* radio, int tx_power_dbm)
 {
-	float x = tx_power_dbm;
-	float tx_power_ctrl_model;
-	int tx_power_ctrl = 0;
-	
-	if (radio->type == cariboulite_channel_s1g)
-	{
-		if (tx_power_dbm < -14) tx_power_dbm = -14;
-		if (tx_power_dbm > 14) tx_power_dbm = 14;
+	int dbm = cariboulite_radio_tx_dbm_clamp(radio->type, tx_power_dbm);
 
-		x = tx_power_dbm;
-		tx_power_ctrl_model = roundf(0.001502f*x*x*x + 0.020549f*x*x + 0.991045f*x + 13.727758f);
-		tx_power_ctrl = (int)tx_power_ctrl_model;
-		if (tx_power_ctrl < 0) tx_power_ctrl = 0;
-		if (tx_power_ctrl > 31) tx_power_ctrl = 31;
-	}
-	else if (radio->type == cariboulite_channel_hif)
-	{
-		if (tx_power_dbm < -12) tx_power_dbm = -12;
-		if (tx_power_dbm > 14) tx_power_dbm = 14;
-
-		x = tx_power_dbm;
-		tx_power_ctrl_model = roundf(0.000710f*x*x*x*x + 0.010521f*x*x*x + 0.015169f*x*x + 0.914333f*x + 12.254084f);
-		tx_power_ctrl = (int)tx_power_ctrl_model;
-		if (tx_power_ctrl < 0) tx_power_ctrl = 0;
-		if (tx_power_ctrl > 31) tx_power_ctrl = 31;
-	}
-    
-    /*tx_power_ctrl = tx_power_dbm + 17;
-    if (tx_power_ctrl < 0) tx_power_ctrl = 0;
-	if (tx_power_ctrl > 31) tx_power_ctrl = 31;*/
-	
     at86rf215_radio_tx_ctrl_st cfg =
     {
         .pa_ramping_time = at86rf215_radio_tx_pa_ramp_16usec,
         .current_reduction = at86rf215_radio_pa_current_reduction_0ma,  // we can use this to gain some more
                                                                         // granularity with the tx gain control
-        .tx_power = tx_power_ctrl,
+        .tx_power = cariboulite_radio_tx_dbm_to_ctrl(radio->type, dbm),
         .analog_bw = (at86rf215_radio_tx_cut_off_en)radio->tx_bw,            // same as before
         .digital_bw = (at86rf215_radio_f_cut_en)radio->tx_fcut,         // same as before
         .fs = (at86rf215_radio_sample_rate_en)radio->tx_fs,                   // same as before
@@ -437,7 +453,7 @@ int cariboulite_radio_set_tx_power(cariboulite_radio_state_st* radio, int tx_pow
     };
 
     at86rf215_radio_setup_tx_ctrl(&radio->sys->modem, GET_MODEM_CH(radio->type), &cfg);
-    radio->tx_power = tx_power_dbm;
+    radio->tx_power = dbm;
 	
     return 0;
 }
@@ -447,24 +463,8 @@ int cariboulite_radio_get_tx_power(cariboulite_radio_state_st* radio, int *tx_po
 {
     at86rf215_radio_tx_ctrl_st cfg = {0};
     at86rf215_radio_get_tx_ctrl(&radio->sys->modem, GET_MODEM_CH(radio->type), &cfg);
-	
-	float x = cfg.tx_power;
-	float actual_model = 0;
-	
-	if (radio->type == cariboulite_channel_s1g)
-	{
-		actual_model = -0.000546f*x*x*x + 0.014352f*x*x + 0.902754f*x - 13.954753f;
-	}
-	else if (radio->type == cariboulite_channel_hif)
-	{
-		actual_model = 0.000031f*x*x*x*x - 0.002344f*x*x*x + 0.040478f*x*x + 0.712209f*x - 11.168502;
-	}
-    
-    /*actual_model = x - 17;
-    if (actual_model < -17) actual_model = -17;
-	if (actual_model > 14) actual_model = 14;*/
-    
-    radio->tx_power = (int)(actual_model);
+
+    radio->tx_power = cariboulite_radio_tx_ctrl_to_dbm(radio->type, cfg.tx_power);
     radio->tx_bw = (cariboulite_radio_tx_cut_off_en)cfg.analog_bw;
     radio->tx_fcut = (cariboulite_radio_f_cut_en)cfg.digital_bw;
     radio->tx_fs = (cariboulite_radio_sample_rate_en)cfg.fs;
@@ -477,12 +477,12 @@ int cariboulite_radio_get_tx_power(cariboulite_radio_state_st* radio, int *tx_po
 int cariboulite_radio_set_tx_bandwidth(cariboulite_radio_state_st* radio, 
                                  cariboulite_radio_tx_cut_off_en tx_bw)
 {
-    at86rf215_radio_tx_ctrl_st cfg = 
+    at86rf215_radio_tx_ctrl_st cfg =
     {
         .pa_ramping_time = at86rf215_radio_tx_pa_ramp_16usec,
         .current_reduction = at86rf215_radio_pa_current_reduction_0ma,  // we can use this to gain some more
                                                                         // granularity with the tx gain control
-        .tx_power = 18 + radio->tx_power,     // same as before
+        .tx_power = cariboulite_radio_tx_dbm_to_ctrl(radio->type, radio->tx_power),
         .analog_bw = (at86rf215_radio_tx_cut_off_en)tx_bw,
         .digital_bw = (at86rf215_radio_f_cut_en)radio->tx_fcut,         // same as before
         .fs = (at86rf215_radio_sample_rate_en)radio->tx_fs,                   // same as before
@@ -558,12 +558,12 @@ int cariboulite_radio_set_tx_samp_cutoff(cariboulite_radio_state_st* radio,
                                    cariboulite_radio_f_cut_en tx_cutoff)
 {
     uint8_t sample_gap = 0;
-    at86rf215_radio_tx_ctrl_st cfg = 
+    at86rf215_radio_tx_ctrl_st cfg =
     {
         .pa_ramping_time = at86rf215_radio_tx_pa_ramp_16usec,
         .current_reduction = at86rf215_radio_pa_current_reduction_0ma,  // we can use this to gain some more
                                                                         // granularity with the tx gain control
-        .tx_power = 18 + radio->tx_power,     // same as before
+        .tx_power = cariboulite_radio_tx_dbm_to_ctrl(radio->type, radio->tx_power),
         .analog_bw = (at86rf215_radio_tx_cut_off_en)radio->tx_bw,            // same as before
         .digital_bw = (at86rf215_radio_f_cut_en)tx_cutoff,
         .fs = (at86rf215_radio_sample_rate_en)tx_sample_rate,

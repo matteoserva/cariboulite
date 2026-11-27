@@ -149,7 +149,6 @@ fi
 
 SO="$BUILD_DIR/libcariboulite.so"
 [ -f "$SO" ] || die "build finished but $SO is missing"
-file "$SO" >&2
 # build/ is shared with the target's native build: refuse to stage a library
 # that was not produced for aarch64
 arch="ARM aarch64"

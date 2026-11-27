@@ -155,7 +155,7 @@ KO="$OUT_DIR/smi_stream_dev.ko"
 [ -f "$KO" ] || die "build finished but $KO is missing"
 say "==> done"
 say "    module : $KO"
-say "           $(file "$KO")"
+[ "$VERBOSE" -eq 1 ] && say "           $(file "$KO")"
 ver=$(modinfo -F vermagic "$KO" 2>/dev/null || true)
 [ -n "$ver" ] && say "    vermagic: $ver"
 # marks the tree as host-built: the on-target cmake flow refuses to reuse it

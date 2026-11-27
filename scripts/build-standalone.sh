@@ -164,7 +164,6 @@ for t in "${TOOLS[@]}"; do
     BIN="$BUILD_DIR/$t"
     [ -x "$BIN" ] || die "build finished but $BIN is missing"
     say "==> built: $BIN"
-    file "$BIN" >&2
     arch="$(want_arch)"
     file "$BIN" | grep -q "$arch" || \
         die "$BIN is not a $arch binary -- stale build tree (scripts/build-standalone.sh $t --clean, then rebuild)"

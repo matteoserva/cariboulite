@@ -86,9 +86,13 @@ CARIBOU_AR = $(wildcard $(CARIBOULITE_BUILD)/libcariboulite.a) \
 
 ifeq ($(USE_IIR),1)
 IIR_CFLAGS = -DCARIBOULITE_ENABLE_IIR -I$(LIBCARIBOULITE_SRC)/iir
-IIR_LIB    = $(firstword $(wildcard $(CARIBOULITE_IIR)/libiir.a $(CARIBOULITE_IIR)/libiir.so) -liir)
+# the vendored aarch64 libiir when present (also a link prerequisite), the
+# system one otherwise
+IIR_FILE   = $(firstword $(wildcard $(CARIBOULITE_IIR)/libiir.a $(CARIBOULITE_IIR)/libiir.so))
+IIR_LIB    = $(if $(IIR_FILE),$(IIR_FILE),-liir)
 else
 IIR_CFLAGS =
+IIR_FILE   =
 IIR_LIB    =
 endif
 ALL_CXXFLAGS += $(IIR_CFLAGS)
@@ -114,7 +118,10 @@ TARGET_SO := $(BUILD_DIR)/lib$(TARGET).so
 
 all: $(TARGET_SO)
 
-$(TARGET_SO): check-libcariboulite $(OBJECTS)
+# the archives are taken as real prerequisites so that a libcariboulite change
+# relinks the module; the check stays order-only, as a phony prerequisite would
+# be "remade" on every run and would force the link even with nothing to do
+$(TARGET_SO): $(OBJECTS) $(CARIBOU_AR) $(IIR_FILE) | check-libcariboulite
 	$(CXX) -shared -o $@ $(OBJECTS) $(LDFLAGS) $(LIBS)
 	@echo "==> built $@ (+ $(words $(CARIBOU_AR)) libcariboulite archives)"
 
@@ -127,9 +134,11 @@ check-libcariboulite:
 $(BUILD_DIR)/Version.o: $(BUILD_DIR)/Version.cpp | $(BUILD_DIR)
 	$(CXX) $(ALL_CXXFLAGS) -c -o $@ $<
 
-$(BUILD_DIR)/Version.cpp: | $(BUILD_DIR)
-	@echo '#include <SoapySDR/Modules.hpp>' > $@
-	@echo 'static const SoapySDR::ModuleVersion register$(TARGET)Version("$(VERSION)");' >> $@
+# regenerated when this Makefile changes, but rewritten only if VERSION (or the
+# module name) actually changed, so its mtime stays stable under clock skew
+$(BUILD_DIR)/Version.cpp: Makefile | $(BUILD_DIR)
+	@printf '#include <SoapySDR/Modules.hpp>\nstatic const SoapySDR::ModuleVersion register$(TARGET)Version("$(VERSION)");\n' > $@.new
+	@if cmp -s $@.new $@ 2>/dev/null; then rm -f $@.new; else mv -f $@.new $@; fi
 
 $(BUILD_DIR)/%.o: $(SRC_DIR)/%.cpp $(HEADERS) | $(BUILD_DIR)
 	$(CXX) $(ALL_CXXFLAGS) -c -o $@ $<

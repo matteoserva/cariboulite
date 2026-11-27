@@ -20,6 +20,8 @@
 # Targets:
 #   make [all]        build everything and populate release/
 #   make firmware     build top.bin only
+#   make release/top.bin  build top.bin and stage it as release/top.bin
+#   make release_dir  just create the empty release/ directory
 #   make flash_fpga   build the flash_fpga binary only
 #   make tx_test      build the tx_test binary only
 #   make rx_test      build the rx_test binary only
@@ -30,6 +32,13 @@
 #   make clean        clean sub-project outputs + release/
 #
 # Notes:
+#   - firmware/top.bin is a phony target that only delegates to firmware/Makefile,
+#     which owns the yosys/nextpnr/icepack dependency tracking. release/top.bin
+#     depends on it and copies it with a plain cp: the FPGA build and the release/
+#     staging stay separate steps, and make alone decides when to run each.
+#   - release_dir creates release/; every target that stages into it takes it as
+#     an order-only prerequisite (so the directory's own mtime never makes the
+#     dependents look stale).
 #   - top.bin needs yosys, nextpnr-ice40, icepack on the host.
 #   - the bitstream is never embedded in the software: release/flash_fpga uploads
 #     release/top.bin to the FPGA, and libcariboulite only programs a .bin path it
@@ -78,7 +87,7 @@ BIN_NATIVE := software/flash_fpga/build/flash_fpga
 TX_NATIVE  := software/tx_test/build/tx_test
 RX_NATIVE  := software/rx_test/build/rx_test
 
-.PHONY: all release clean firmware flash_fpga tx_test rx_test libcariboulite libsoapycariboulite libSoapyCariboulite.so driver help
+.PHONY: all release release_dir clean firmware firmware/top.bin flash_fpga tx_test rx_test libcariboulite libsoapycariboulite libSoapyCariboulite.so driver help
 
 # SOAPY=0 skips the SoapySDR module (e.g. no target to read the SoapySDR dev files from)
 SOAPY ?= 1
@@ -89,9 +98,7 @@ endif
 
 all: release
 
-release: $(ARTIFACTS)
-	@mkdir -p $(RELEASE_DIR)
-	@cp -f firmware/top.bin $(RELEASE_DIR)/top.bin
+release: $(ARTIFACTS) release/top.bin | release_dir
 	@u=$$(for f in $(BIN_SRC) $(BIN_NATIVE); do [ -x "$$f" ] && { echo "$$f"; break; }; done); \
 		 [ -n "$$u" ] || { echo "flash_fpga binary missing"; exit 1; }; cp -f "$$u" $(RELEASE_DIR)/flash_fpga
 	@u=$$(for f in $(TX_SRC) $(TX_NATIVE); do [ -x "$$f" ] && { echo "$$f"; break; }; done); \
@@ -105,9 +112,24 @@ release: $(ARTIFACTS)
 	@echo "==> release/ contents:"
 	@ls -l $(RELEASE_DIR)
 
-firmware:
+firmware: release/top.bin
+
+firmware/top.bin:
 	@command -v yosys >/dev/null || { echo "yosys not found -- apt install yosys nextpnr-ice40 icestudio  (or: iverilog)"; exit 1; }
 	$(MAKE) -C firmware top.bin
+
+# staged separately from the rest of release/: a plain copy, no content compare
+# and no helper script -- the phony firmware/top.bin prerequisite is what makes
+# make re-run this whenever the bitstream may have changed.
+# order-only: the directory only has to exist before the copy, its mtime must
+# not decide whether release/top.bin is up to date.
+release/top.bin: firmware/top.bin | release_dir
+	@cp -f firmware/top.bin $@
+
+# the flat tree the target uses; kept phony because a real directory target is
+# trivially "up to date" once the directory exists and never notices its removal.
+release_dir:
+	@mkdir -p $(RELEASE_DIR)
 
 flash_fpga:
 	$(SCRIPTS)/build-standalone.sh flash_fpga
@@ -123,14 +145,14 @@ rx_test: | tx_test
 # shared + static libcariboulite; only libcariboulite.so is staged into
 # release/ (headers stay in software/libcariboulite/src). It ships no bitstream, so it does not wait for
 # the FPGA build.
-libcariboulite:
+libcariboulite: | release_dir
 	$(SCRIPTS)/build-libcariboulite.sh --prefix $(RELEASE_DIR)
 
 # the SoapySDR module: built against the SoapySDR dev files mirrored from the
 # target into rpi-sysroot/, linked with a '$ORIGIN' RUNPATH and staged into
 # release/ as release/libSoapyCariboulite.so. Needs the libcariboulite archives.
 # 'make libSoapyCariboulite.so' works as an alias.
-libsoapycariboulite: libcariboulite
+libsoapycariboulite: libcariboulite | release_dir
 	$(SCRIPTS)/build-soapycariboulite.sh --prefix $(RELEASE_DIR) \
 		$(if $(filter 1 y yes on,$(FETCH) $(F)),--fetch)
 

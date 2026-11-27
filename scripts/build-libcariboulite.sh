@@ -17,11 +17,12 @@
 # other than the aarch64 libc/libstdc++ is needed on the host.
 #
 # Artifacts are then staged into release/ (nothing is installed system-wide):
-#   release/libcariboulite.so         release/include/<public headers>
-# The static archive and the pkg-config file stay in the build tree; only the
-# shared library ships. release/ is shared with the target, so consumers there
-# use it directly:
-#   cc ... -I$HOME/cariboulite/release/include -L$HOME/cariboulite/release -lcariboulite
+#   release/libcariboulite.so
+# The static archive, the pkg-config file and the headers stay where they are:
+# only the shared library ships. release/ is shared with the target, and so is
+# the source tree, so consumers there use both directly:
+#   cc ... -I$HOME/cariboulite/software/libcariboulite/src \
+#          -L$HOME/cariboulite/release -lcariboulite
 #   LD_LIBRARY_PATH=$HOME/cariboulite/release
 #
 # libsoapycariboulite (target-only) links the internal archives; point it at
@@ -54,8 +55,8 @@ usage() {
     cat <<EOF
 Usage: $PROGRAM_NAME [options]
 
-Build libcariboulite (shared + static) and stage libcariboulite.so + the
-public headers into release/.
+Build libcariboulite (shared + static) and stage libcariboulite.so into
+release/. Headers are not copied: they are read from software/libcariboulite/src.
 
 Options:
   --native        force a native build (default on aarch64 hosts)
@@ -155,16 +156,14 @@ fi
 
 PREFIX="$(realpath -m "$PREFIX")"
 say "==> staging libcariboulite into $PREFIX"
-mkdir -p "$PREFIX/include"
+mkdir -p "$PREFIX"
 # cp -f (not -a): the NAS mount refuses permission preservation, and the
 # library currently has no VERSION symlinks to carry over
 rm -f "$PREFIX"/libcariboulite.so* "$PREFIX"/lib/libcariboulite.so* \
       "$PREFIX"/lib/libcariboulite.a "$PREFIX"/lib/pkgconfig/cariboulite.pc
-rmdir "$PREFIX"/lib/pkgconfig "$PREFIX"/lib 2>/dev/null || true
+rmdir "$PREFIX"/lib/pkgconfig "$PREFIX"/lib "$PREFIX"/include 2>/dev/null || true
 cp -f "$BUILD_DIR"/libcariboulite.so* "$PREFIX/"
 chmod 755 "$PREFIX"/libcariboulite.so*
-cp -f "$LIB_DIR/src/cariboulite.h" "$LIB_DIR/src/cariboulite_radio.h" \
-      "$LIB_DIR/src/CaribouLite.hpp" "$PREFIX/include/"
 
 say "==> $PREFIX now holds:"
-find "$PREFIX" "$PREFIX/include" -maxdepth 1 -iname '*cariboulite*' -printf '%y %p\n' 2>/dev/null | sort
+find "$PREFIX" -maxdepth 1 -iname '*cariboulite*' -printf '%y %p\n' 2>/dev/null | sort

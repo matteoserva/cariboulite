@@ -9,13 +9,13 @@
 #   release/smi_stream_dev.ko  kernel module    (driver/, cross kbuild vs rpi-sysroot headers)
 #   release/libcariboulite.so    C/C++ API library (software/libcariboulite, cross build)
 #   release/libSoapyCariboulite.so SoapySDR module (software/libsoapycariboulite, cross build)
-#   release/include/             libcariboulite public headers
 #   release/reload_kernel_module.sh  module reload helper (copied from scripts/, runnable on target)
 #   release/launch_soapy_server.sh   SoapySDR server launcher (points the server and
 #                                    the loader at release/, no environment to set up)
 #
 # Nothing is installed system-wide: release/ is the single flat tree the target
-# uses (LD_LIBRARY_PATH=$HOME/cariboulite/release, headers in release/include).
+# uses (LD_LIBRARY_PATH=$HOME/cariboulite/release). Headers are not copied:
+# consumers take them from software/libcariboulite/src, also shared with the target.
 #
 # Targets:
 #   make [all]        build everything and populate release/
@@ -44,7 +44,7 @@
 #     scripts/build-libcariboulite.sh). Only the library targets are built that
 #     way: the helper executables and the libzmq based production/LCD sources
 #     stay out, so no external aarch64 library is needed on the host.
-#     release/ only gets libcariboulite.so + the public headers: the internal
+#     release/ only gets libcariboulite.so, no headers are copied: the internal
 #     static archives stay in software/libcariboulite/build-aarch64,
 #     which is what libsoapycariboulite points CARIBOULITE_BUILD at.
 #   - libSoapyCariboulite.so cross-compiles too, against the target's SoapySDR
@@ -120,8 +120,8 @@ tx_test: | flash_fpga
 rx_test: | tx_test
 	$(SCRIPTS)/build-standalone.sh rx_test
 
-# shared + static libcariboulite; only libcariboulite.so + the public headers
-# are staged into release/. It ships no bitstream, so it does not wait for
+# shared + static libcariboulite; only libcariboulite.so is staged into
+# release/ (headers stay in software/libcariboulite/src). It ships no bitstream, so it does not wait for
 # the FPGA build.
 libcariboulite:
 	$(SCRIPTS)/build-libcariboulite.sh --prefix $(RELEASE_DIR)

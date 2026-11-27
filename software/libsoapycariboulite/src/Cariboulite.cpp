@@ -129,8 +129,9 @@ void Cariboulite::setGain(const int direction, const size_t channel, const doubl
     }
     else if (direction == SOAPY_SDR_TX)
     {
-        // base if -18dBm output so, given a gain of 0dB we should have -18 dBm
-        cariboulite_radio_set_tx_power(radio, value - 18.0);
+        // the TX gain is the carrier output power in dBm, the same scale as
+        // tx_test -g: setting 0 must give 0 dBm, not the minimum of the range
+        cariboulite_radio_set_tx_power(radio, (int)lrint(value));
     }
 }
 
@@ -152,9 +153,8 @@ double Cariboulite::getGain(const int direction, const size_t channel) const
     }
     else if (direction == SOAPY_SDR_TX)
     {
-        int temp = 0;
-        cariboulite_radio_get_tx_power((cariboulite_radio_state_st*)radio, &temp);
-        value = temp + 18.0;
+        // read the PA back: what the modem actually puts out, in dBm
+        cariboulite_radio_get_tx_power((cariboulite_radio_state_st*)radio, &value);
     }
     SoapySDR_logf(SOAPY_SDR_INFO, "getGain dir: %d, channel: %ld, value: %d", direction, channel, value);
     return (double)value;
@@ -175,8 +175,11 @@ SoapySDR::Range Cariboulite::getGainRange(const int direction, const size_t chan
         return SoapySDR::Range(0.0, 23.0*3.0);
     }
 
-    // and for TX
-    return SoapySDR::Range(0.0, 31.0);
+    // TX: the legal output power of this channel, in dBm
+    if (radio->type == cariboulite_channel_s1g)
+        return SoapySDR::Range(-14.0, 14.0);
+
+    return SoapySDR::Range(-12.0, 14.0);
 }
 
 //========================================================
@@ -458,6 +461,9 @@ void Cariboulite::setBandwidth( const int direction, const size_t channel, const
     else if (direction == SOAPY_SDR_TX)
     {
         cariboulite_radio_set_tx_bandwidth(radio, convertTxBandwidth(modem_bw));
+        // set_tx_bandwidth rewrites the PA control as a raw register, undo the
+        // side effect so that the power the client asked for survives
+        cariboulite_radio_set_tx_power(radio, radio->tx_power);
     }
 }
 

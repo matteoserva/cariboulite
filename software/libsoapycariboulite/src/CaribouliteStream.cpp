@@ -236,66 +236,138 @@ int SoapySDR::Stream::Write(cariboulite_sample_complex_int16 *buffer, size_t num
 }
 
 //=================================================================
-int SoapySDR::Stream::WriteSamples(cariboulite_sample_complex_int16* buffer, size_t num_elements, long timeout_us)
+// the write timeout of the caller is enforced here: the SMI write may come back
+// short whenever the dma ring is momentarily full, and the samples left over
+// must be retried instead of dropped, otherwise the driver fills the gap with
+// zeros and only the carrier is left on air
+static inline long write_left_us(const std::chrono::steady_clock::time_point& deadline)
 {
-    int ret = cariboulite_radio_write_samples(radio, buffer, num_elements);
-    if (ret < 0)
-    {
-        if (ret == -1)
-        {
-            printf("Failed to write\n");
-        }
-        // a special case for debug streams which are not
-        // taken care of in the soapy front-end (ret = -2)
-        ret = 0;
-    }
-    return ret;
+    return std::chrono::duration_cast<std::chrono::microseconds>(
+                deadline - std::chrono::steady_clock::now()).count();
 }
 
 //=================================================================
-int SoapySDR::Stream::WriteSamples(sample_complex_float* buffer, size_t num_elements, long timeout_us)
+int SoapySDR::Stream::WriteSamples(cariboulite_sample_complex_int16* buffer, size_t num_elements, long timeout_us)
 {
-    num_elements = num_elements > mtu_size ? mtu_size : num_elements;
+    // a stopped stream must not reach the device: the lib write restarts the smi
+    // transfer, which would then run with no producer behind it
+    if (!stream_active) return SOAPY_SDR_TIMEOUT;
 
-    for (size_t i = 0; i < num_elements; i++)
+    std::chrono::steady_clock::time_point deadline =
+            std::chrono::steady_clock::now() + std::chrono::microseconds(timeout_us < 0 ? 0 : timeout_us);
+    size_t done = 0;
+
+    while (done < num_elements)
     {
-        interm_native_buffer2[i].i = native_from_float(buffer[i].i);
-        interm_native_buffer2[i].q = native_from_float(buffer[i].q);
+        long left_us = write_left_us(deadline);
+        if (left_us <= 0) break;
 
+        int ret = cariboulite_radio_write_samples(radio, buffer + done, num_elements - done);
+        if (ret < 0)
+        {
+            SoapySDR_logf(SOAPY_SDR_ERROR, "SMI write failed (%d)", ret);
+            return done ? (int)done : SOAPY_SDR_STREAM_ERROR;
+        }
+        if (ret == 0)
+        {
+            // nothing accepted within the lib window: give the ring a chance to
+            // drain and retry, until the caller timeout expires
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            continue;
+        }
+        done += ret;
     }
 
-    return WriteSamples(interm_native_buffer2, num_elements, timeout_us);
+    return done ? (int)done : SOAPY_SDR_TIMEOUT;
+}
+
+//=================================================================
+// the converted formats are handed over in pieces no bigger than the mtu, with
+// the caller deadline kept across the pieces, so that a request larger than the
+// mtu is not cut short without a word to the client
+//=================================================================
+int SoapySDR::Stream::WriteSamples(sample_complex_float* buffer, size_t num_elements, long timeout_us)
+{
+    if (!stream_active) return SOAPY_SDR_TIMEOUT;
+    std::chrono::steady_clock::time_point deadline =
+            std::chrono::steady_clock::now() + std::chrono::microseconds(timeout_us < 0 ? 0 : timeout_us);
+    size_t done = 0;
+
+    while (done < num_elements)
+    {
+        long left_us = write_left_us(deadline);
+        if (left_us <= 0) break;
+
+        size_t piece = std::min(num_elements - done, mtu_size);
+        for (size_t i = 0; i < piece; i++)
+        {
+            interm_native_buffer2[i].i = native_from_float(buffer[done + i].i);
+            interm_native_buffer2[i].q = native_from_float(buffer[done + i].q);
+        }
+
+        int ret = WriteSamples(interm_native_buffer2, piece, left_us);
+        if (ret <= 0) return done ? (int)done : ret;
+        done += ret;
+    }
+
+    return done ? (int)done : SOAPY_SDR_TIMEOUT;
 }
 
 //=================================================================
 int SoapySDR::Stream::WriteSamples(sample_complex_double* buffer, size_t num_elements, long timeout_us)
 {
-    num_elements = num_elements > mtu_size ? mtu_size : num_elements;
+    if (!stream_active) return SOAPY_SDR_TIMEOUT;
+    std::chrono::steady_clock::time_point deadline =
+            std::chrono::steady_clock::now() + std::chrono::microseconds(timeout_us < 0 ? 0 : timeout_us);
+    size_t done = 0;
 
-    for (size_t i = 0; i < num_elements; i++)
+    while (done < num_elements)
     {
-        interm_native_buffer2[i].i = native_from_double(buffer[i].i);
-        interm_native_buffer2[i].q = native_from_double(buffer[i].q);
+        long left_us = write_left_us(deadline);
+        if (left_us <= 0) break;
 
+        size_t piece = std::min(num_elements - done, mtu_size);
+        for (size_t i = 0; i < piece; i++)
+        {
+            interm_native_buffer2[i].i = native_from_double(buffer[done + i].i);
+            interm_native_buffer2[i].q = native_from_double(buffer[done + i].q);
+        }
+
+        int ret = WriteSamples(interm_native_buffer2, piece, left_us);
+        if (ret <= 0) return done ? (int)done : ret;
+        done += ret;
     }
 
-    return WriteSamples(interm_native_buffer2, num_elements, timeout_us);
+    return done ? (int)done : SOAPY_SDR_TIMEOUT;
 }
 
 
 //=================================================================
 int SoapySDR::Stream::WriteSamples(sample_complex_int8* buffer, size_t num_elements, long timeout_us)
 {
-    num_elements = num_elements > mtu_size ? mtu_size : num_elements;
+    if (!stream_active) return SOAPY_SDR_TIMEOUT;
+    std::chrono::steady_clock::time_point deadline =
+            std::chrono::steady_clock::now() + std::chrono::microseconds(timeout_us < 0 ? 0 : timeout_us);
+    size_t done = 0;
 
-    for (size_t i = 0; i < num_elements; i++)
+    while (done < num_elements)
     {
-        interm_native_buffer2[i].i = native_from_int8(buffer[i].i);
-        interm_native_buffer2[i].q = native_from_int8(buffer[i].q);
+        long left_us = write_left_us(deadline);
+        if (left_us <= 0) break;
 
+        size_t piece = std::min(num_elements - done, mtu_size);
+        for (size_t i = 0; i < piece; i++)
+        {
+            interm_native_buffer2[i].i = native_from_int8(buffer[done + i].i);
+            interm_native_buffer2[i].q = native_from_int8(buffer[done + i].q);
+        }
+
+        int ret = WriteSamples(interm_native_buffer2, piece, left_us);
+        if (ret <= 0) return done ? (int)done : ret;
+        done += ret;
     }
 
-    return WriteSamples(interm_native_buffer2, num_elements, timeout_us);
+    return done ? (int)done : SOAPY_SDR_TIMEOUT;
 }
 
 //=================================================================

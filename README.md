@@ -7,7 +7,7 @@ Features:
 
 The guide on how to use this version is in docs/notes/tutorial.txt
 
-## Quickstart: build on the host, transmit from the target
+## Quickstart: build on the host
 
 Everything shippable is cross-built on the x86_64 host with one command.
 Host deps: `cmake`, `gcc-aarch64-linux-gnu`, and (for the bitstream only)
@@ -22,6 +22,11 @@ apt-get install build-essential cmake yosys nextpnr-ice40 fpga-icestorm iverilog
 This creates a release folder that can be uploaded to target
 ```
 make
+```
+
+for the soapy server:
+```
+make SOAPY=1
 ```
 
 Artifacts generated in release/:
@@ -108,6 +113,11 @@ send data to remote server as ishort pairs:
 
 there is an example receiver at: `examples/gnuradio/cariboulite_tcp_rx.grc`
 
+# launch soapy server
+
+```
+sh launch_soapy_server.sh
+```
 ___
  _
 ___

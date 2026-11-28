@@ -28,66 +28,44 @@ module smi_rx
         tx_state_third  = 2'b10,
         tx_state_fourth = 2'b11;
 
-    reg [1:0] tx_reg_state;
-    reg [2:0] r_fifo_push_toggle_sync;  // w_fifo_push_toggle, in the sys_clk domain
-    reg w_fifo_push_toggle;
-    wire swe_and_reset;
-    
     assign o_smi_write_req = !i_tx_fifo_almost_full;
-    assign o_tx_fifo_push = (r_fifo_push_toggle_sync[2] ^ r_fifo_push_toggle_sync[1]);
-    assign swe_and_reset = i_rst_b & i_smi_swe_srw;
+
+    reg [1:0] tx_reg_state; 
+    reg w_fifo_push_toggle;
 
     reg  [23:0] r_smi_data_in;
     wire [31:0] w_full_smi_word = {i_smi_data_in, r_smi_data_in};
+    wire [25:0] w_full_fifo_word = {w_full_smi_word[15:3], w_full_smi_word[31:19]};
 
     always @(posedge i_smi_swe_srw)
         r_smi_data_in <= {i_smi_data_in, r_smi_data_in[23:8]};
+
+    always @(posedge i_smi_swe_srw)
+    begin
+        if (tx_reg_state == tx_state_fourth) begin
+            o_tx_fifo_pushed_data <= w_full_fifo_word;
+            w_fifo_push_toggle <= ~w_fifo_push_toggle;
+        end
+    end
 
     always @(negedge i_rst_b or posedge i_smi_swe_srw)
     begin
         if (i_rst_b == 1'b0) begin
             tx_reg_state <= tx_state_first;
-            w_fifo_push_toggle <= 1'b0;
-            o_tx_fifo_pushed_data <= 26'h000000;
-            //cnt <= 0;
         end else begin
-            case (tx_reg_state)
-                //----------------------------------------------
-                tx_state_first: 
-                begin
-                    if (i_smi_data_in[0] == 1'b1) begin
-                        tx_reg_state <= tx_state_second;
-                    end
-                end
-                //----------------------------------------------
-                tx_state_second: 
-                begin
-                        tx_reg_state <= tx_state_third;
-                end
-                //----------------------------------------------
-                tx_state_third: 
-                begin
-                    if (i_smi_data_in[0] == 1'b0) begin
-                        tx_reg_state <= tx_state_fourth;
-                    end else begin
-                        // marker where the third byte should be: out of step, restart
-                        tx_reg_state <= tx_state_first;
-                    end
-                    
-                end
-                //----------------------------------------------
-                tx_state_fourth: 
-                begin
-                        // one complex sample straight out of the assembled word, I in
-                        // the upper half: the LVDS frame sends I first, on the I sync bits
-                        o_tx_fifo_pushed_data <= {w_full_smi_word[15:3], w_full_smi_word[31:19]};
-                        w_fifo_push_toggle <= ~w_fifo_push_toggle;
-                        tx_reg_state <= tx_state_first;
-                end
-            endcase
+            tx_reg_state <= tx_reg_state + 1;
+
+            if (tx_reg_state[0] == 1'b0 && i_smi_data_in[0] != ~tx_reg_state[1]) begin
+                tx_reg_state <= tx_state_first;
+            end 
         end
     end
     
+
+    // SYS CLK
+    reg [2:0] r_fifo_push_toggle_sync;
+    assign o_tx_fifo_push = (r_fifo_push_toggle_sync[2] ^ r_fifo_push_toggle_sync[1]);
+
     always @(posedge i_sys_clk)
     begin
         if (i_rst_b == 1'b0) begin

@@ -1,7 +1,7 @@
 /* 
 MEGAFIFO:
  
-  push ports -> samples_fifo_mux -> i/q swap -> queue -> skid -> samples_fifo_demux -> pull ports
+  push ports -> samples_fifo_mux -> i/q swap -> queue -> queue(256) -> skid -> samples_fifo_demux -> pull ports
 
 */
 
@@ -55,6 +55,10 @@ module samples_fifo_fwft #(
 	output wire				        smi_tx_empty_o
 );
 
+	// second queue stage: fixed size, invisible to the push side backpressure
+	localparam AUX_ADDR_WIDTH = 8;		// 256 entries
+	localparam AUX_DATA_WIDTH = 26;		// one I/Q pair
+
 	wire			            v_wr_en;
 	wire [DATA_WIDTH-1:0]		v_wr_data;
 	wire			            v_full;
@@ -67,9 +71,14 @@ module samples_fifo_fwft #(
 	wire [DATA_WIDTH-1:0]		v_rd_data;
 	wire			            v_empty;
 
-	// read port of the queue, one skid stage away from the demux
-	wire			            v_q_rd_data_valid;
+	// read port of the main queue, feeding the aux queue
+	wire			            v_q_empty;
 	wire [DATA_WIDTH-1:0]		v_q_rd_data;
+
+	// read port of the aux queue, one skid stage away from the demux
+	wire			            v_aux_empty;
+	wire [DATA_WIDTH-1:0]		v_aux_rd_data;
+	wire			            v_aux_full;
 	wire			            v_skid_full;
 
 	// the two push ports and the queue write port, merged one level down
@@ -120,15 +129,15 @@ module samples_fifo_fwft #(
 		.i_empty           (v_empty)
 	);
 
-	// output register stage between the queue and the pull mux
+	// output register stage between the aux queue and the pull mux
 	skid_buffer_fwft #(
 		.DATA_WIDTH      (DATA_WIDTH)
 	) u_skid (
 		.clk_i           (clk_i),
 		.rst_b_i         (rst_b_i & i_flush_b),
 
-		.wr_en_i         (~v_q_rd_data_valid),
-		.wr_data_i       (v_q_rd_data),
+		.wr_en_i         (~v_aux_empty),
+		.wr_data_i       (v_aux_rd_data),
 		.full_o          (v_skid_full),
 
 		.rd_en_i         (v_rd_en),
@@ -147,12 +156,31 @@ module samples_fifo_fwft #(
 		.wr_en_i      (v_wr_en),
 		.wr_data_i    (v_q_wr_data),
 
-		.rd_en_i      (~v_skid_full),
+		.rd_en_i      (~v_aux_full),
 		.rd_data_o    (v_q_rd_data),
 
 		.full_o       (v_full),
 		.almost_full_o(v_almost_full),
-		.empty_o      (v_q_rd_data_valid)
+		.empty_o      (v_q_empty)
+	);
+
+	// second queue stage: fixed 256 x 26, takes what the main queue pops and feeds the skid
+	sync_fifo_fwft #(
+		.ADDR_WIDTH      (AUX_ADDR_WIDTH),
+		.DATA_WIDTH      (AUX_DATA_WIDTH)
+	) u_queue_aux (
+		.clk          (clk_i),
+		.reset_n      (rst_b_i & i_flush_b),
+
+		.wr_en_i      (~v_q_empty),
+		.wr_data_i    (v_q_rd_data),
+
+		.rd_en_i      (~v_skid_full),
+		.rd_data_o    (v_aux_rd_data),
+
+		.full_o       (v_aux_full),
+		.almost_full_o(),
+		.empty_o      (v_aux_empty)
 	);
 
 endmodule

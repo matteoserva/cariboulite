@@ -13,6 +13,15 @@ The SMI device is loaded with MULTUPLIER*buffer size,
 reloaded with a interrupt
 
 ## write path
+
+
+userspace calls write
+the kernel copies the buffer into kernelspace, into cached scratch memory
+applies the framing
+copies the scratch data into dma coherent memory.
+when full block is ready and there is space: increase sg_index_head
+
+
 write path initialization:
 fill the ZERO buffer with zero
 schedule the zero buffer 2 times.
@@ -59,3 +68,6 @@ check if (sg_index_body > sg_index_tail)
 	once finished reading:
 	    sg_index_tail++;
 
+data is copied from dma memory to scratch memory
+applied deframing
+returned to userspace

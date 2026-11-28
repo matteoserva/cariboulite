@@ -6,7 +6,7 @@
 
 ## firmware
 
-- single megafifo shared for all paths (2048x26, 0.5ms at 4Msps)
+- single megafifo shared for all paths (2304x26, 0.5ms at 4Msps) 
 - transmission fixed
 - proper swapping of I/Q for different channels
 - rewrite of smi slave interface to handle faster rates without losses

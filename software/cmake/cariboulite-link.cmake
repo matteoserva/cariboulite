@@ -42,6 +42,7 @@ set(CARIBOULITE_RPATH "$ORIGIN:$ORIGIN/../../libcariboulite/build")
 
 function(cariboulite_link target)
     target_link_libraries(${target} PRIVATE cariboulite rt m pthread)
-    set_target_properties(${target} PROPERTIES SKIP_BUILD_RPATH TRUE)
-    target_link_options(${target} PRIVATE "LINKER:-rpath,${CARIBOULITE_RPATH}")
+    set_target_properties(${target} PROPERTIES
+        BUILD_WITH_INSTALL_RPATH TRUE
+        INSTALL_RPATH "${CARIBOULITE_RPATH}")
 endfunction()

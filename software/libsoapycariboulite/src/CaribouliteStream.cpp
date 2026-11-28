@@ -1,6 +1,7 @@
 #include "Cariboulite.hpp"
 #include <byteswap.h>
 #include <chrono>
+#include <cmath>
 
 
 #define NUM_BYTES_PER_CPLX_ELEM         ( sizeof(cariboulite_sample_complex_int16) )
@@ -246,6 +247,38 @@ static inline long write_left_us(const std::chrono::steady_clock::time_point& de
                 deadline - std::chrono::steady_clock::now()).count();
 }
 
+// one line per second about what really reaches the radio: a producer slower
+// than the stream rate leaves the dma ring empty, and the driver then sends its
+// zero buffer, which is what makes a correctly configured TX look weak on air
+static void tx_level_report(cariboulite_sample_complex_int16 *buffer, size_t n, int short_writes)
+{
+    static size_t count = 0, peak = 0, shorts = 0;
+    static double sumsq = 0;
+    static std::chrono::steady_clock::time_point ts = std::chrono::steady_clock::now();
+
+    for (size_t i = 0; i < n; i++)
+    {
+        int i1 = buffer[i].i < 0 ? -buffer[i].i : buffer[i].i;
+        int q1 = buffer[i].q < 0 ? -buffer[i].q : buffer[i].q;
+        if ((size_t)i1 > peak) peak = i1;
+        if ((size_t)q1 > peak) peak = q1;
+        sumsq += (double)buffer[i].i * buffer[i].i + (double)buffer[i].q * buffer[i].q;
+    }
+    count += n;
+    shorts += short_writes;
+
+    long ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                  std::chrono::steady_clock::now() - ts).count();
+    if (ms < 1000)
+        return;
+
+    double rms = count ? std::sqrt(sumsq / (2.0 * (double)count)) : 0.0;
+    SoapySDR_logf(SOAPY_SDR_INFO, "TX data: %.0f samples/s, peak %lu, rms %.0f, short writes %lu",
+                  (double)count * 1000.0 / (double)ms, peak, rms, shorts);
+    count = 0; peak = 0; sumsq = 0; shorts = 0;
+    ts = std::chrono::steady_clock::now();
+}
+
 //=================================================================
 int SoapySDR::Stream::WriteSamples(cariboulite_sample_complex_int16* buffer, size_t num_elements, long timeout_us)
 {
@@ -268,6 +301,10 @@ int SoapySDR::Stream::WriteSamples(cariboulite_sample_complex_int16* buffer, siz
             SoapySDR_logf(SOAPY_SDR_ERROR, "SMI write failed (%d)", ret);
             return done ? (int)done : SOAPY_SDR_STREAM_ERROR;
         }
+        if (ret > 0)
+            tx_level_report(buffer + done, (size_t)ret, 0);
+        else
+            tx_level_report(buffer, 0, 1);
         if (ret == 0)
         {
             // nothing accepted within the lib window: give the ring a chance to

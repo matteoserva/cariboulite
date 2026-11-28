@@ -625,6 +625,11 @@ int main(int argc, char *argv[])
         cariboulite_radio_get_tx_samp_cutoff_flt(state.radio, &state.act_rate);
         cariboulite_radio_get_tx_bandwidth_flt(state.radio, &act_bw);
         cariboulite_radio_get_tx_power(state.radio, &act_power);
+        cariboulite_radio_sample_rate_en mfs;
+        cariboulite_radio_f_cut_en mfcut;
+        cariboulite_radio_tx_cut_off_en mbw;
+        cariboulite_radio_get_tx_samp_cutoff(state.radio, &mfs, &mfcut);
+        cariboulite_radio_get_tx_bandwidth(state.radio, &mbw);
 
         /* the modem has eight fixed sample rates so a request gets snapped;
          * say so loudly, since the throughput reported below follows the
@@ -639,9 +644,9 @@ int main(int argc, char *argv[])
         hw_status_read(&hw);
         hw_status_str(&hw, hw_str, sizeof(hw_str));
         ZF_LOGI("TX up: channel %d, %.1f Hz (LO %.1f, IF %.1f), %.0f SPS, %.0f Hz analog BW, "
-                "power %d dBm (cmd %d), %s, native chunk %zu samples",
+                "power %d dBm (cmd %d), modem fs %d f_cut %d analog_bw %d, %s, native chunk %zu samples",
                 state.tx_channel, act_freq, lo_freq, if_freq, state.act_rate, act_bw,
-                act_power, state.gain, hw_str, state.native_write_len);
+                act_power, state.gain, (int)mfs, (int)mfcut, (int)mbw, hw_str, state.native_write_len);
     }
 
     // Open the input file for reading (only the default mode streams input)

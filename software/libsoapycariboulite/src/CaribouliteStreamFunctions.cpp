@@ -214,12 +214,20 @@ int Cariboulite::activateStream(SoapySDR::Stream *stream,
     if (stream->getInnerStreamType() == cariboulite_channel_dir_tx)
     {
         int actual_dbm = 0;
+        cariboulite_radio_sample_rate_en mfs = cariboulite_radio_rx_sample_rate_4000khz;
+        cariboulite_radio_f_cut_en mfcut = cariboulite_radio_rx_f_cut_half_fs;
+        cariboulite_radio_tx_cut_off_en mbw = cariboulite_radio_tx_cut_off_1000khz;
+        float mbw_hz = 0;
         cariboulite_radio_get_tx_power(radio, &actual_dbm);
+        cariboulite_radio_get_tx_samp_cutoff(radio, &mfs, &mfcut);
+        cariboulite_radio_get_tx_bandwidth(radio, &mbw);
+        cariboulite_radio_get_tx_bandwidth_flt(radio, &mbw_hz);
         SoapySDR_logf(SOAPY_SDR_INFO,
-            "TX on: %s channel, %.0f Hz, %.0f sps, PA at %d dBm (requested %d)",
+            "TX on: %s channel, %.0f Hz, %.0f sps, PA at %d dBm (requested %d), "
+            "modem fs %d f_cut %d analog_bw %d (%.0f Hz)",
             radio->type == cariboulite_channel_s1g ? "S1G" : "HiF",
             radio->requested_rf_frequency, getSampleRate(SOAPY_SDR_TX, 0),
-            actual_dbm, radio->tx_power);
+            actual_dbm, radio->tx_power, (int)mfs, (int)mfcut, (int)mbw, mbw_hz);
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
     if (ret != 0)

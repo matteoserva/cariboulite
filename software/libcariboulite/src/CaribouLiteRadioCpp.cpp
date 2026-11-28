@@ -1,5 +1,6 @@
 #include <CaribouLite.hpp>
 #include <string.h>
+#include <stdio.h>
 
 //=================================================================
 void CaribouLiteRadio::CaribouLiteRxThread(CaribouLiteRadio* radio)
@@ -59,7 +60,8 @@ void CaribouLiteRadio::CaribouLiteRxThread(CaribouLiteRadio* radio)
         }
         catch (std::exception &e)
         {
-            std::cout << "OnDataReady Exception: " << e.what() << std::endl;
+            printf("OnDataReady Exception: %s\n", e.what());
+            fflush(stdout);
         }
     }
     

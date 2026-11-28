@@ -7,6 +7,7 @@
 
 std::mutex SoapyCaribouliteSession::sessionMutex;
 size_t SoapyCaribouliteSession::sessionCount = 0;
+size_t SoapyCaribouliteSession::activeStreams = 0;
 sys_st SoapyCaribouliteSession::sys = {0};
 
 
@@ -67,6 +68,7 @@ SoapyCaribouliteSession::~SoapyCaribouliteSession(void)
     sessionCount--;
     if (sessionCount == 0)
     {
+        activeStreams = 0;
         cariboulite_release_driver(&sys);
     }
     //SoapySDR_logf(SOAPY_SDR_INFO, "~SoapyCaribouliteSession CaribouLite released");

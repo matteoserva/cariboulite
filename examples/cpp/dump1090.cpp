@@ -16,7 +16,6 @@
 #include <getopt.h>
 #include <sys/types.h>
 #include <sys/stat.h>
-#include <Iir.h>
 #include "modes.h"
 
 

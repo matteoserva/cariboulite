@@ -1,5 +1,6 @@
 #include "Cariboulite.hpp"
 #include "cariboulite_config_default.h"
+#include <chrono>
 
 //========================================================
 /*!
@@ -30,7 +31,7 @@ std::vector<std::string> Cariboulite::getStreamFormats(const int direction, cons
 */
 std::string Cariboulite::getNativeStreamFormat(const int direction, const size_t channel, double &fullScale) const
 {
-    fullScale = (double)((1<<12)-1);
+    fullScale = NATIVE_FULL_SCALE;
     return SOAPY_SDR_CS16;
 }
 
@@ -134,7 +135,9 @@ SoapySDR::Stream *Cariboulite::setupStream(const int direction,
         }
     }
 
-    cariboulite_radio_activate_channel(radio, stream->getInnerStreamType(), false);
+    // stop a transfer left over from this session, never from another one
+    if (stream->stream_active)
+        cariboulite_radio_activate_channel(radio, stream->getInnerStreamType(), false);
     return stream;
 }
 
@@ -146,6 +149,14 @@ SoapySDR::Stream *Cariboulite::setupStream(const int direction,
      */
 void Cariboulite::closeStream(SoapySDR::Stream *stream)
 {
+    // the session bookkeeping is owed even after the stream was deactivated,
+    // and the channel has to go off in all cases
+    bool was_active = stream->stream_active != 0;
+    {
+        std::lock_guard<std::mutex> lock(SoapyCaribouliteSession::sessionMutex);
+        if (was_active && SoapyCaribouliteSession::activeStreams > 0) SoapyCaribouliteSession::activeStreams--;
+    }
+    stream->activateStream(0);
     cariboulite_radio_activate_channel(radio, stream->getInnerStreamType(), false);
 }
 
@@ -188,9 +199,39 @@ int Cariboulite::activateStream(SoapySDR::Stream *stream,
                                     const long long timeNs,
                                     const size_t numElems)
 {
+    if (!stream->stream_active)
+    {
+        std::lock_guard<std::mutex> lock(SoapyCaribouliteSession::sessionMutex);
+        if (SoapyCaribouliteSession::activeStreams > 0)
+            SoapySDR_logf(SOAPY_SDR_WARNING, "another session is already streaming: "
+                                "the CaribouLite datapath carries a single stream");
+        SoapyCaribouliteSession::activeStreams++;
+    }
+    stream->read_err_logged = 0;
+    stream->stall_ms = 0;
     stream->activateStream(1);
     int ret = cariboulite_radio_activate_channel(radio, stream->getInnerStreamType(), true);
+    if (stream->getInnerStreamType() == cariboulite_channel_dir_tx)
+    {
+        int actual_dbm = 0;
+        cariboulite_radio_sample_rate_en mfs = cariboulite_radio_rx_sample_rate_4000khz;
+        cariboulite_radio_f_cut_en mfcut = cariboulite_radio_rx_f_cut_half_fs;
+        cariboulite_radio_tx_cut_off_en mbw = cariboulite_radio_tx_cut_off_1000khz;
+        float mbw_hz = 0;
+        cariboulite_radio_get_tx_power(radio, &actual_dbm);
+        cariboulite_radio_get_tx_samp_cutoff(radio, &mfs, &mfcut);
+        cariboulite_radio_get_tx_bandwidth(radio, &mbw);
+        cariboulite_radio_get_tx_bandwidth_flt(radio, &mbw_hz);
+        SoapySDR_logf(SOAPY_SDR_INFO,
+            "TX on: %s channel, %.0f Hz, %.0f sps, PA at %d dBm (requested %d), "
+            "modem fs %d f_cut %d analog_bw %d (%.0f Hz)",
+            radio->type == cariboulite_channel_s1g ? "S1G" : "HiF",
+            radio->requested_rf_frequency, getSampleRate(SOAPY_SDR_TX, 0),
+            actual_dbm, radio->tx_power, (int)mfs, (int)mfcut, (int)mbw, mbw_hz);
+    }
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    if (ret != 0)
+        SoapySDR_logf(SOAPY_SDR_WARNING, "activateStream: activate_channel failed (%d)", ret);
     return ret;
 }
 
@@ -211,6 +252,11 @@ int Cariboulite::activateStream(SoapySDR::Stream *stream,
      */
 int Cariboulite::deactivateStream(SoapySDR::Stream *stream, const int flags, const long long timeNs)
 {
+    if (stream->stream_active)
+    {
+        std::lock_guard<std::mutex> lock(SoapyCaribouliteSession::sessionMutex);
+        if (SoapyCaribouliteSession::activeStreams > 0) SoapyCaribouliteSession::activeStreams--;
+    }
     stream->activateStream(0);
 	return cariboulite_radio_activate_channel(radio, stream->getInnerStreamType(), false);
 }
@@ -250,6 +296,30 @@ int Cariboulite::readStream(
         return SOAPY_SDR_NOT_SUPPORTED;
     }
 
+    // an inactive stream must not touch the device: wait out the timeout
+    if (!stream->stream_active)
+    {
+        auto start = std::chrono::steady_clock::now();
+        while (!stream->stream_active &&
+               std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count() < timeoutUs)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        if (!stream->stream_active)
+        {
+            return SOAPY_SDR_TIMEOUT;
+        }
+    }
+
+    // backoff window after a device read error: keep off the SMI
+    long stall = stream->stallMsLeft();
+    if (stall > 0)
+    {
+        long wait_ms = timeoutUs / 1000;
+        std::this_thread::sleep_for(std::chrono::milliseconds(wait_ms > 0 ? std::min(stall, wait_ms) : stall));
+        return SOAPY_SDR_TIMEOUT;
+    }
+
     return stream->ReadSamplesGen((void*)buffs[0], numElems, timeoutUs);
 }
 
@@ -285,6 +355,29 @@ int Cariboulite::writeStream(
     if (stream->getInnerStreamType() != cariboulite_channel_dir_tx)
     {
         return SOAPY_SDR_NOT_SUPPORTED;
+    }
+
+    // an inactive stream must not touch the device: the lib write restarts the
+    // smi transfer, which then runs with no producer and transmits only zeros
+    if (!stream->stream_active)
+    {
+        auto start = std::chrono::steady_clock::now();
+        while (!stream->stream_active &&
+               std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count() < timeoutUs)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        if (!stream->stream_active)
+        {
+            static int inactive_warn = 0;
+            if (inactive_warn < 3)
+            {
+                SoapySDR_logf(SOAPY_SDR_WARNING,
+                    "writeStream: stream inactive, %lu elements dropped", (unsigned long)numElems);
+                inactive_warn++;
+            }
+            return SOAPY_SDR_TIMEOUT;
+        }
     }
 
     return stream->WriteSamplesGen((void*)buffs[0], numElems, timeoutUs);

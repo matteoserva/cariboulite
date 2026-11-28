@@ -8,13 +8,12 @@ module spi_slave (
 
     // SPI Interface
     input      i_spi_sck,
-    output reg o_spi_miso,
+    output     o_spi_miso,
     input      i_spi_mosi,
     input      i_spi_cs_b
 );
 
   reg [2:0] r_rx_bit_count;
-  reg [2:0] r_tx_bit_count;
   reg [7:0] r_temp_rx_byte;
   reg [7:0] r_rx_byte;
   reg r_rx_done;
@@ -65,19 +64,18 @@ module spi_slave (
   // Purpose: Transmits 1 SPI Byte whenever SPI clock is toggling
   // Will transmit read data back to SW over MISO line.
   // Want to put data on the line immediately when CS goes low.
+
+  assign o_spi_miso = r_tx_byte[7];
+
   always @(posedge i_sys_clk) begin
     if (i_spi_cs_b || i_tx_data_valid) begin
       r_tx_byte <= i_tx_byte;
-      r_tx_bit_count <= 3'b110;
-      o_spi_miso <= i_tx_byte[3'b111];  // Reset to MSb
+      //o_spi_miso <= i_tx_byte[3'b111];  // Reset to MSb
     end else begin
       if (SCK_risingedge) begin
-        r_tx_bit_count <= r_tx_bit_count - 1;
-        o_spi_miso <= r_tx_byte[r_tx_bit_count];
+        //o_spi_miso <= r_tx_byte[r_tx_bit_count];
+        r_tx_byte <= {r_tx_byte[6:0], 1'b0};
 
-        if (r_tx_bit_count == 3'b000) begin
-          r_tx_byte <= 8'b00000000;
-        end
 
       end
     end

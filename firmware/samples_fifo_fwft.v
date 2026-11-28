@@ -1,132 +1,188 @@
+/* 
+MEGAFIFO:
+ 
+  push ports -> samples_fifo_mux -> i/q swap -> queue -> queue(256) -> skid -> samples_fifo_demux -> pull ports
 
-/*
+*/
 
-	1) write endianizer
-	2) async
-	3) fwft
-	4) one stall between writes and one between reads
+`ifndef SAMPLES_FIFO_FWFT_V
+`define SAMPLES_FIFO_FWFT_V
+`include "sync_fifo_fwft.v"
+`include "samples_fifo_mux.v"
+`include "samples_fifo_demux.v"
+`include "samples_swap_iq.v"
+`include "skid_buffer_fwft.v"
 
- */
-module samples_fifo_fwft #(	
-	parameter ADDR_WIDTH = 10,
-	parameter DATA_WIDTH = 16 
+module samples_fifo_fwft #(
+	parameter ADDR_WIDTH = 11,		// the whole queue, not one core of two
+	parameter DATA_WIDTH = 26,
+	parameter AFULL_KEEP_FREE = 64
 )
 (
-	input wire 			            wr_rst_b_i,
-	input wire 			            wr_clk_i,
-	input wire 			            wr_en_i,
-	input wire [DATA_WIDTH-1:0]		wr_data_i,
+	input wire			            clk_i,
+	input wire			            rst_b_i,
+	input wire			            i_flush_b,		// sync clear, active low
+	input wire			            i_dir,		// 0 = TX pair live, 1 = RX pair live
+	input wire			            i_swap,		// 1 = I and Q exchanged on the way in
 
-	input wire 			            rd_rst_b_i,
-	input wire 			            rd_clk_i,
-	input wire 			            rd_en_i,
-	output reg [DATA_WIDTH-1:0]		rd_data_o,
+	//-------------------------------------------------------------
+	// port 1 - SMI side, TX direction: smi_rx.v pushes samples in
+	//-------------------------------------------------------------
+	input wire			            smi_rx_wr_en_i,
+	input wire [DATA_WIDTH-1:0]		smi_rx_wr_data_i,
+	output wire				        smi_rx_full_o,
+	output wire				        smi_rx_almost_full_o,
 
-	output reg 						full_o,
-	output reg 						empty_o,
+	//-------------------------------------------------------------
+	// port 2 - LVDS side, TX direction: lvds_tx.v pulls samples out
+	//-------------------------------------------------------------
+	input wire			            lvds_tx_rd_en_i,
+	output wire [DATA_WIDTH-1:0]	lvds_tx_rd_data_o,
+	output wire				        lvds_tx_empty_o,
 
-	input wire						debug_pull,
-	input wire						debug_push,
+	//-------------------------------------------------------------
+	// port 3 - LVDS side, RX direction: lvds_rx.v pushes samples in
+	//-------------------------------------------------------------
+	input wire			            lvds_rx_wr_en_i,
+	input wire [DATA_WIDTH-1:0]		lvds_rx_wr_data_i,
+	output wire				        lvds_rx_full_o,
+
+	//-------------------------------------------------------------
+	// port 4 - SMI side, RX direction: smi_tx.v pulls samples out
+	//-------------------------------------------------------------
+	input wire			            smi_tx_rd_en_i,
+	output wire [DATA_WIDTH-1:0]	smi_tx_rd_data_o,
+	output wire				        smi_tx_empty_o
 );
 
-	wire [ADDR_WIDTH-1:0] rd_addr_mem;
-	wire [ADDR_WIDTH-1:0] wr_addr_mem;
-	
-	
-	reg [ADDR_WIDTH-1:0]	wr_addr;
-	wire [ADDR_WIDTH-1:0]	wr_addr_successor;
-	reg [ADDR_WIDTH-1:0]	wr_addr_gray;
-	reg [ADDR_WIDTH-1:0]	wr_addr_gray_rd;
-	reg [ADDR_WIDTH-1:0]	wr_addr_gray_rd_r;
-	reg [ADDR_WIDTH-1:0]	rd_addr;
-	reg [ADDR_WIDTH-1:0]	rd_addr_gray;
-	reg [ADDR_WIDTH-1:0]	rd_addr_gray_wr;
-	reg [ADDR_WIDTH-1:0]	rd_addr_gray_wr_r;
+	// second queue stage: fixed size, invisible to the push side backpressure
+	localparam AUX_ADDR_WIDTH = 8;		// 256 entries
+	localparam AUX_DATA_WIDTH = 26;		// one I/Q pair
 
-	function [ADDR_WIDTH-1:0] gray_conv;
-		input [ADDR_WIDTH-1:0] in;
-		begin
-			gray_conv = {in[ADDR_WIDTH-1], in[ADDR_WIDTH-2:0] ^ in[ADDR_WIDTH-1:1]};
-		end
-	endfunction
+	wire			            v_wr_en;
+	wire [DATA_WIDTH-1:0]		v_wr_data;
+	wire			            v_full;
+	wire			            v_almost_full;
 
-	
-	/* note that the write gray is update every 2 */
-	
-	assign wr_addr_successor = wr_addr + 1'b1;
-	always @(posedge wr_clk_i) begin
-		if (wr_rst_b_i == 1'b0) begin
-			wr_addr <= 0;
-			wr_addr_gray <= 0;
-		end else if (wr_en_i) begin
-			wr_addr <= wr_addr_successor;
-			wr_addr_gray <= gray_conv( {wr_addr_successor[ADDR_WIDTH-1:1],1'b0} ); // update every 2
-		end
-	end
+	// queue write data: v_wr_data with the halves exchanged when i_swap is set
+	wire [DATA_WIDTH-1:0]		v_q_wr_data;
 
-	// synchronize read address to write clock domain
-	always @(posedge wr_clk_i) begin
-		rd_addr_gray_wr <= rd_addr_gray;
-		rd_addr_gray_wr_r <= rd_addr_gray_wr;
-	end
+	wire			            v_rd_en;
+	wire [DATA_WIDTH-1:0]		v_rd_data;
+	wire			            v_empty;
 
-	always @(posedge wr_clk_i) begin
-		if (wr_rst_b_i == 1'b0) begin
-			full_o <= 0;
-		end else if (wr_en_i) begin
-			full_o <= gray_conv(wr_addr + 2) == rd_addr_gray_wr_r;
-		end else begin
-			full_o <= (gray_conv(wr_addr + 1'b1) == rd_addr_gray_wr_r);
-		end
-	end
+	// read port of the main queue, feeding the aux queue
+	wire			            v_q_empty;
+	wire [DATA_WIDTH-1:0]		v_q_rd_data;
 
-	always @(posedge rd_clk_i) begin
-		if (rd_rst_b_i == 1'b0) begin
-			rd_addr <= 0;
-			rd_addr_gray <= 0;
-			
-		end else if (rd_en_i) begin
-			rd_addr <= rd_addr + 1'b1;
-			rd_addr_gray <= gray_conv(rd_addr + 1'b1);
-		end
-	end
+	// read port of the aux queue, one skid stage away from the demux
+	wire			            v_aux_empty;
+	wire [DATA_WIDTH-1:0]		v_aux_rd_data;
+	wire			            v_aux_full;
+	wire			            v_skid_full;
 
-	// synchronize write address to read clock domain
-	always @(posedge rd_clk_i) begin
-		wr_addr_gray_rd <= wr_addr_gray;
-		wr_addr_gray_rd_r <= wr_addr_gray_rd;
-	end
+	// the two push ports and the queue write port, merged one level down
+	samples_fifo_mux #(
+		.DATA_WIDTH      (DATA_WIDTH)
+	) u_push_mux (
+		.i_dir                (i_dir),
 
-	always @(posedge rd_clk_i) begin
-		if (rd_rst_b_i == 1'b0) begin
-			empty_o <= 1'b1;
-		end else if (rd_en_i) begin
-			empty_o <= gray_conv(rd_addr + 1) == wr_addr_gray_rd_r;
-		end else begin
-			empty_o <= (gray_conv(rd_addr) == wr_addr_gray_rd_r);
-		end
-	end
+		.smi_rx_wr_en_i       (smi_rx_wr_en_i),
+		.smi_rx_wr_data_i     (smi_rx_wr_data_i),
+		.smi_rx_full_o        (smi_rx_full_o),
+		.smi_rx_almost_full_o (smi_rx_almost_full_o),
 
-	/* swap I and Q samples */
-	
-	assign rd_addr_mem = (rd_en_i)? rd_addr +1 : rd_addr;
-	assign wr_addr_mem = wr_addr ^ 1'b1;
-	
-	
-	// ////
-	// MEMORY OPERATIONS
-	// ////
-	always @(posedge rd_clk_i) begin
-		rd_data_o <= mem_iq[rd_addr_mem];
-		
-	end
-		
-	always @(posedge wr_clk_i) begin
-		if (wr_en_i) begin
-				mem_iq[wr_addr_mem] <= wr_data_i;
-		end
-	end
+		.lvds_rx_wr_en_i      (lvds_rx_wr_en_i),
+		.lvds_rx_wr_data_i    (lvds_rx_wr_data_i),
+		.lvds_rx_full_o       (lvds_rx_full_o),
 
-	reg [(DATA_WIDTH)-1:0] mem_iq[(1<<(ADDR_WIDTH))-1:0];
+		.o_wr_en              (v_wr_en),
+		.o_wr_data            (v_wr_data),
+		.i_full               (v_full),
+		.i_almost_full        (v_almost_full)
+	);
+
+	samples_swap_iq #(
+		.DATA_WIDTH      (DATA_WIDTH)
+	) u_swap (
+		.i_swap              (i_swap),
+		.i_data              (v_wr_data),
+		.o_data              (v_q_wr_data)
+	);
+
+	// the two pull ports and the queue read port, merged one level down
+	samples_fifo_demux #(
+		.DATA_WIDTH      (DATA_WIDTH)
+	) u_pull_demux (
+		.i_dir             (i_dir),
+
+		.lvds_tx_rd_en_i   (lvds_tx_rd_en_i),
+		.lvds_tx_rd_data_o (lvds_tx_rd_data_o),
+		.lvds_tx_empty_o   (lvds_tx_empty_o),
+
+		.smi_tx_rd_en_i    (smi_tx_rd_en_i),
+		.smi_tx_rd_data_o  (smi_tx_rd_data_o),
+		.smi_tx_empty_o    (smi_tx_empty_o),
+
+		.o_rd_en           (v_rd_en),
+		.i_rd_data         (v_rd_data),
+		.i_empty           (v_empty)
+	);
+
+	// output register stage between the aux queue and the pull mux
+	skid_buffer_fwft #(
+		.DATA_WIDTH      (DATA_WIDTH)
+	) u_skid (
+		.clk_i           (clk_i),
+		.rst_b_i         (rst_b_i & i_flush_b),
+
+		.wr_en_i         (~v_aux_empty),
+		.wr_data_i       (v_aux_rd_data),
+		.full_o          (v_skid_full),
+
+		.rd_en_i         (v_rd_en),
+		.rd_data_o       (v_rd_data),
+		.empty_o         (v_empty)
+	);
+
+	sync_fifo_fwft #(
+		.ADDR_WIDTH      (ADDR_WIDTH),
+		.DATA_WIDTH      (DATA_WIDTH),
+		.AFULL_KEEP_FREE (AFULL_KEEP_FREE)
+	) u_queue (
+		.clk          (clk_i),
+		.reset_n      (rst_b_i & i_flush_b),
+
+		.wr_en_i      (v_wr_en),
+		.wr_data_i    (v_q_wr_data),
+
+		.rd_en_i      (~v_aux_full),
+		.rd_data_o    (v_q_rd_data),
+
+		.full_o       (v_full),
+		.almost_full_o(v_almost_full),
+		.empty_o      (v_q_empty)
+	);
+
+	// second queue stage: fixed 256 x 26, takes what the main queue pops and feeds the skid
+	sync_fifo_fwft #(
+		.ADDR_WIDTH      (AUX_ADDR_WIDTH),
+		.DATA_WIDTH      (AUX_DATA_WIDTH)
+	) u_queue_aux (
+		.clk          (clk_i),
+		.reset_n      (rst_b_i & i_flush_b),
+
+		.wr_en_i      (~v_q_empty),
+		.wr_data_i    (v_q_rd_data),
+
+		.rd_en_i      (~v_skid_full),
+		.rd_data_o    (v_aux_rd_data),
+
+		.full_o       (v_aux_full),
+		.almost_full_o(),
+		.empty_o      (v_aux_empty)
+	);
 
 endmodule
+
+`endif // SAMPLES_FIFO_FWFT_V

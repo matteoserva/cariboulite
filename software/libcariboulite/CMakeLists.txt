@@ -7,6 +7,12 @@ project(cariboulite
 set(CMAKE_BUILD_TYPE Release)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+# The helper executables and the libzmq based production self-test / LCD
+# sources are the only parts needing external libraries, so a library-only
+# build (cross included) works with both switched off.
+option(CARIBOULITE_BUILD_APPS "Build the helper executables" ON)
+option(CARIBOULITE_BUILD_ZMQ "Build the libzmq based lcd / production_testing sources" ON)
+
 # Bring the headers
 include_directories(./src)
 include_directories(${PROJECT_SOURCE_DIR}/src)
@@ -43,74 +49,25 @@ add_subdirectory(src/rffc507x EXCLUDE_FROM_ALL)
 add_subdirectory(src/hat EXCLUDE_FROM_ALL)
 add_subdirectory(src/production_utils EXCLUDE_FROM_ALL)
 add_subdirectory(src/zf_log EXCLUDE_FROM_ALL)
-add_subdirectory(src/iir EXCLUDE_FROM_ALL)
+# src/iir is vendored but not used here: it is a standalone library that only
+# libsoapycariboulite / examples link. Build it on its own if needed.
 
 # Create the library cariboulite
 add_library(cariboulite STATIC ${SOURCES_LIB} ${SOURCES_CPP_LIB})
-target_link_libraries(cariboulite PRIVATE ${TARGET_LINK_LIBS})                                                                  
-set_target_properties(cariboulite PROPERTIES PUBLIC_HEADER "src/cariboulite.h;src/cariboulite_radio.h;src/CaribouLite.hpp")
+target_link_libraries(cariboulite PRIVATE ${TARGET_LINK_LIBS})                                                                 
 set_target_properties(cariboulite PROPERTIES OUTPUT_NAME cariboulite)
 
 add_library(cariboulite_shared SHARED ${SOURCES_LIB} ${SOURCES_CPP_LIB})
-target_link_libraries(cariboulite_shared PRIVATE ${TARGET_LINK_LIBS})                                                                  
-set_target_properties(cariboulite_shared PROPERTIES PUBLIC_HEADER "src/cariboulite.h;src/cariboulite_radio.h;src/CaribouLite.hpp")
+target_link_libraries(cariboulite_shared PRIVATE ${TARGET_LINK_LIBS})                                                                 
 set_property(TARGET cariboulite_shared PROPERTY POSITION_INDEPENDENT_CODE 1)
 set_target_properties(cariboulite_shared PROPERTIES OUTPUT_NAME cariboulite)
 
 
 
-#--------------------------------------
-# create the Soapy shared object
-#--------------------------------------
-find_package(SoapySDR CONFIG)
-if (NOT SoapySDR_FOUND)
-    message(WARNING "SoapySDR development files not found - skipping support")
-    return()
-endif ()
-
-if(CMAKE_COMPILER_IS_GNUCXX)
-    include(CheckCXXCompilerFlag)
-    CHECK_CXX_COMPILER_FLAG("-std=c++11" HAS_STD_CXX11)
-    if(HAS_STD_CXX11)
-        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++11 -O3")
-    else(HAS_STD_CXX11)
-        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++0x -O3")
-    endif()
-    #Thread support enabled (not the same as -lpthread)
-    list(APPEND SOAPY_CARIBOULITE_LIBRARIES)
-    add_definitions(-Wno-unused-parameter -Wno-missing-field-initializers -Wno-parentheses -Wno-psabi)
-endif(CMAKE_COMPILER_IS_GNUCXX)
-
-execute_process (
-    COMMAND bash -c "SoapySDRUtil --info | grep 'Search path' | cut -d':' -f2 | xargs | cut -d' ' -f1 | xargs"
-    OUTPUT_VARIABLE SOAPY_DEST
-)
-string(STRIP ${SOAPY_DEST} SOAPY_DEST)
-
-execute_process (
-    COMMAND bash -c "SoapySDRUtil --info | grep 'Search path' | cut -d':' -f2 | xargs | cut -d' ' -f1 | awk -F '/lib/' '{print $1}' | xargs"
-    OUTPUT_VARIABLE BIN_DEST
-)
-string(STRIP ${BIN_DEST} BIN_DEST)
-
-SOAPY_SDR_MODULE_UTIL(
-    TARGET SoapyCariboulite
-    SOURCES
-        src/soapy_api/SoapyCariboulite.cpp
-        src/soapy_api/Cariboulite.cpp
-        src/soapy_api/Cariboulite.hpp
-        src/soapy_api/CaribouliteStreamFunctions.cpp
-        src/soapy_api/CaribouliteStream.cpp
-        src/soapy_api/CaribouliteSession.cpp
-        src/soapy_api/CaribouliteSensors.cpp
-    LIBRARIES cariboulite iir
-    DESTINATION ${SOAPY_DEST}
-    PREFIX ""
-)
-
 # ----------------------------------
 # TESTS - source files for the tests
 # ----------------------------------
+if (CARIBOULITE_BUILD_APPS)
 set(SOURCES_CARIBOU_PROGRAMMER test/caribou_programmer.c)
 set(SOURCES_FPGA_COMM test/fpga_comm_test.c)
 set(SOURCES_TEST_MAIN src/cariboulite_test_app.c src/app_menu.c)
@@ -129,27 +86,7 @@ target_link_libraries(cariboulite_util cariboulite)
 
 set_target_properties( caribou_programmer PROPERTIES RUNTIME_OUTPUT_DIRECTORY test)
 set_target_properties( fpgacomm PROPERTIES RUNTIME_OUTPUT_DIRECTORY test)
+endif (CARIBOULITE_BUILD_APPS)
 
-# ------------
-# INSTALLATION
-# ------------
-
-install(TARGETS cariboulite 
-        LIBRARY DESTINATION ${BIN_DEST}/lib/
-        ARCHIVE DESTINATION ${BIN_DEST}/lib/
-        PUBLIC_HEADER DESTINATION ${BIN_DEST}/include/)
-        
-install(TARGETS cariboulite_shared
-        LIBRARY DESTINATION ${BIN_DEST}/lib/
-        ARCHIVE DESTINATION ${BIN_DEST}/lib/
-        PUBLIC_HEADER DESTINATION ${BIN_DEST}/include/)
-
-# generate pc file for pkg-config
-set(PC_FILE cariboulite)
-configure_file(cariboulite.pc.in
-               cariboulite.pc @ONLY)        
-install(FILES ${CMAKE_BINARY_DIR}/cariboulite.pc 
-        DESTINATION ${BIN_DEST}/lib/pkgconfig/)
-        
-#install(TARGETS cariboulite_test_app DESTINATION ${BIN_DEST}/bin/)
-install(TARGETS cariboulite_util DESTINATION ${BIN_DEST}/bin/)
+# No install rules: 'make -C software' stages libcariboulite.so into release/ and
+# the public headers stay in this source tree; everything else stays here too.

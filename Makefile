@@ -1,93 +1,98 @@
-#
-# Top-level build Makefile -- HOST-side build of the shippable artifacts.
-#
-# Builds (all cross-compiled / produced on the host):
-#   release/top.bin            FPGA bitstream   (firmware/, via yosys+nextpnr+icepack)
-#   release/flash_fpga         FPGA uploader    (software/flash_fpga, standalone cross build)
-#   release/tx_test            TX stream tester (software/tx_test, standalone cross build)
-#   release/smi_stream_dev.ko  kernel module    (driver/, cross kbuild vs rpi-sysroot headers)
-#   release/reload_kernel_module.sh  module reload helper (copied from scripts/, runnable on target)
-#
+######################
 # Targets:
 #   make [all]        build everything and populate release/
 #   make firmware     build top.bin only
-#   make firmware_header  regenerate the embedded firmware C blob header
-#   make flash_fpga   build the flash_fpga binary only
-#   make tx_test      build the tx_test binary only
-#   make driver       build smi_stream_dev.ko only
-#   make release      re-collect artifacts into release/ (no rebuild)
-#   make clean        clean sub-project outputs + release/
-#
-# Notes:
-#   - top.bin needs yosys, nextpnr-ice40, icepack on the host.
-#   - software/libcariboulite/src/cariboulite_fpga_firmware.h is generated (it is
-#     not in git): 'make firmware_header' blobs top.bin into that header, which
-#     libcariboulite's cariboulite_setup.c includes. tx_test depends on it.
-#   - the driver needs gcc-aarch64-linux-gnu and the target kernel headers;
-#     scripts/build-driver.sh auto-fetches them from the target (pi@sdrpy)
-#     into rpi-sysroot/ on first use. Pass F=1 / FETCH=1 to force a re-fetch.
-#   - the standalone tools need cmake + gcc-aarch64-linux-gnu (see
-#     scripts/build-standalone.sh; on an aarch64 host they build natively).
-#   - on-target builds of the full software/ stack are NOT part of this
-#     Makefile (they must run on the Pi; see README / AGENTS.md).
+#   make software     the whole software/ stack: builds it and stages the results
+#                     into release/ (SOAPY=0 skips the SoapySDR module). On the
+#                     host the cross module build first mirrors the target's
+#                     SoapySDR dev files into $(SYSROOT); native builds use the
+#                     installed libsoapysdr-dev and touch no sysroot.
+#   make driver       build smi_stream_dev.ko only (driver/Makefile runs kbuild:
+#                     this machine's headers when native, the sysroot's when cross)
+#   make clean        clean sub-projects + release/
+#   make help
 #
 
 REPO_ROOT  := $(shell pwd)
 RELEASE_DIR:= $(REPO_ROOT)/release
 SCRIPTS    := $(REPO_ROOT)/scripts
 TARGET     ?= pi@sdrpy
+SYSROOT    ?= $(REPO_ROOT)/rpi-sysroot
 FETCH      ?= 0
-JOBS       ?= $(shell nproc)
+KERNEL_ENV := $(SYSROOT)/kernel-headers.env
 
-# driver/build-host copies are re-stamped from these:
-KO_SRC     := driver/build-host/smi_stream_dev.ko
-BIN_SRC    := software/flash_fpga/build-aarch64/flash_fpga
-TX_SRC     := software/tx_test/build-aarch64/tx_test
-# on a native (aarch64) host, build-standalone.sh uses build/ instead:
-BIN_NATIVE := software/flash_fpga/build/flash_fpga
-TX_NATIVE  := software/tx_test/build/tx_test
+# CROSS / CROSS_COMPILE / CC / CXX / BUILD_JOBS of this machine. $(shell) turns
+# the script's lines into words, so each assignment gets its own eval.
+BUILD_FLAGS := $(shell $(SCRIPTS)/build-flags.sh $(if $(MODE),--$(MODE)))
+$(if $(BUILD_FLAGS),,$(error "scripts/build-flags.sh returned nothing -- see its error above"))
+$(foreach flag,$(BUILD_FLAGS),$(eval $(flag)))
 
-.PHONY: all release clean firmware firmware_header flash_fpga tx_test driver help
+# the driver: driver/Makefile + driver/Kbuild run kbuild (also on the target),
+# 'make release' stages this output.
+KO_SRC     := driver/build/smi_stream_dev.ko
+
+.PHONY: all release release_dir firmware firmware/top.bin software driver help scripts
+
+# SOAPY=0 skips the SoapySDR module (e.g. no target to read the SoapySDR dev files
+# from); the choice is only forwarded to software/Makefile, which owns the module
+SOAPY ?= 0
+ARTIFACTS := firmware driver software scripts
 
 all: release
 
-release: firmware firmware_header flash_fpga tx_test driver
-	@mkdir -p $(RELEASE_DIR)
-	@cp -f firmware/top.bin $(RELEASE_DIR)/top.bin
-	@u=$$(for f in $(BIN_SRC) $(BIN_NATIVE); do [ -x "$$f" ] && { echo "$$f"; break; }; done); \
-		 [ -n "$$u" ] || { echo "flash_fpga binary missing"; exit 1; }; cp -f "$$u" $(RELEASE_DIR)/flash_fpga
-	@u=$$(for f in $(TX_SRC) $(TX_NATIVE); do [ -x "$$f" ] && { echo "$$f"; break; }; done); \
-		 [ -n "$$u" ] || { echo "tx_test binary missing"; exit 1; }; cp -f "$$u" $(RELEASE_DIR)/tx_test
-	@[ -f $(KO_SRC) ] || { echo "driver module missing"; exit 1; }; cp -f $(KO_SRC) $(RELEASE_DIR)/
-	@cp -f $(SCRIPTS)/reload_kernel_module.sh $(RELEASE_DIR)/reload_kernel_module.sh
+release: $(ARTIFACTS) | release_dir
 	@echo "==> release/ contents:"
 	@ls -l $(RELEASE_DIR)
 
-firmware:
-	@command -v yosys >/dev/null || { echo "yosys not found -- apt install yosys nextpnr-ice40 icestudio  (or: iverilog)"; exit 1; }
+release_dir:
+	@mkdir -p $(RELEASE_DIR)
+
+scripts: $(SCRIPTS)/reload_kernel_module.sh $(SCRIPTS)/launch_soapy_server.sh | release_dir
+	@cp -f $(SCRIPTS)/reload_kernel_module.sh $(RELEASE_DIR)/reload_kernel_module.sh
+	@cp -f $(SCRIPTS)/launch_soapy_server.sh $(RELEASE_DIR)/launch_soapy_server.sh
+	@chmod 755 $(RELEASE_DIR)/launch_soapy_server.sh
+
+# firmware
+firmware: release/top.bin
+
+firmware/top.bin:
 	$(MAKE) -C firmware top.bin
 
-flash_fpga:
-	$(SCRIPTS)/build-standalone.sh flash_fpga
+release/top.bin: firmware/top.bin | release_dir
+	@cp -f firmware/top.bin $@
 
-# cariboulite_setup.c (compiled into tx_test) includes the generated blob header,
-# so top.bin has to be turned into it before this build starts.
-firmware_header: firmware
-	$(MAKE) -C firmware build
+software:
+	$(MAKE) -C software all RELEASE_DIR=$(RELEASE_DIR) SOAPY=$(SOAPY) \
+		TARGET=$(TARGET) SYSROOT=$(SYSROOT) \
+		$(if $(filter 1 y yes on,$(FETCH) $(F)),FETCH=1)
 
-tx_test: firmware_header
-	$(SCRIPTS)/build-standalone.sh tx_test
 
-driver:
-	$(SCRIPTS)/build-driver.sh $(if $(filter 1 y yes on,$(FETCH) $(F)),--fetch)
+# read at recipe time, so a header fetch in this same run is already visible
+kernel_var = $(shell sed -n 's/^$(1)=//p' $(KERNEL_ENV) 2>/dev/null | head -n1)
+
+DRIVER_XFLAGS = $(if $(filter 1,$(CROSS)),KDIR=$(call kernel_var,KERNEL_BUILD_DIR) ARCH=$(call kernel_var,KERNEL_ARCH) CROSS_COMPILE=$(call kernel_var,CROSS_COMPILE) KERNEL_CC=$(call kernel_var,CROSS_COMPILE)gcc)
+
+driver: release/smi_stream_dev.ko
+
+release/smi_stream_dev.ko: $(KO_SRC)
+	cp -f $(KO_SRC) $(RELEASE_DIR)/
+
+$(KO_SRC): $(if $(filter 1,$(CROSS)),$(KERNEL_ENV))
+	$(MAKE) -C driver $(DRIVER_XFLAGS)
+
+# one rsync of the target's kernel headers per sysroot; FETCH=1 / F=1 makes that
+# file target phony again, so it re-syncs.
+.PHONY: $(if $(filter 1 y yes on,$(FETCH) $(F)),$(KERNEL_ENV))
+$(KERNEL_ENV):
+	$(SCRIPTS)/fetch-kernel-headers.sh --target=$(TARGET) --sysroot=$(SYSROOT)
 
 clean:
 	@echo "==> cleaning firmware"
 	-$(MAKE) -C firmware clean
-	@echo "==> cleaning standalone tools (flash_fpga, tx_test)"
-	-$(SCRIPTS)/build-standalone.sh all --clean
+	@echo "==> cleaning software/ (flash_fpga, tx_test, rx_test, libcariboulite, libsoapycariboulite)"
+	-$(MAKE) -C software clean
 	@echo "==> cleaning driver"
-	-$(SCRIPTS)/build-driver.sh --clean
+	-$(MAKE) -C driver clean
 	@echo "==> removing $(RELEASE_DIR)"
 	@rm -rf $(RELEASE_DIR)
 

@@ -7,41 +7,53 @@ Features:
 
 The guide on how to use this version is in docs/notes/tutorial.txt
 
-## Quickstart: build on the host, transmit from the target
+## Quickstart: build on the host
 
 Everything shippable is cross-built on the x86_64 host with one command.
 Host deps: `cmake`, `gcc-aarch64-linux-gnu`, and (for the bitstream only)
 `yosys`, `nextpnr-ice40`, `icepack`.
 
+
+This is what I installed on debian trixie:
 ```
-make                      # -> release/{top.bin,flash_fpga,tx_test,smi_stream_dev.ko,reload_kernel_module.sh}
-scp -r release pi@sdrpy:~/cariboulite/
-cd release
+apt-get install build-essential cmake yosys nextpnr-ice40 fpga-icestorm iverilog gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross rsync bc flex bison libelf-dev libssl-dev kmod device-tree-compiler
 ```
 
-Individual artifacts: `make firmware`, `make flash_fpga`, `make tx_test`,
-`make driver` (add `F=1` to re-fetch the target kernel headers into
-`rpi-sysroot/`). The same tools can be built one by one with
-`scripts/build-standalone.sh [tool] [--deploy|--clean|-h]` and
-`scripts/build-driver.sh`. On-target builds must stay at `-j2`.
+This creates a release folder that can be uploaded to target
+```
+make
+```
 
-**1. Program the FPGA** (required once per power cycle / after a new bitstream -
-`tx_test` never flashes, it refuses to run unless the ICE40 CDONE pin says "configured"):
+for the soapy server:
+```
+make SOAPY=1
+```
+
+Artifacts generated in release/:
+- fpga bitstream
+- kernel module
+- sample software
+- libcariboulite.so
+- libSoapyCariboulite.so (if built with soapy support)
+- utility scripts
+
+**1. Program the FPGA**
 
 ```
 sudo ./flash_fpga                 # picks up ./top.bin from release/
 sudo ./flash_fpga path/to/top.bin
 ```
 
-**2. (Re)load the kernel module** - needed after each driver rebuild, kernel
-upgrade, or if `smi_stream_dev` was merely unloaded:
+**2. (Re)load the kernel module**
 
 ```
 sudo bash ./reload_kernel_module.sh # modprobe -r smi_stream_dev; modprobe bcm2835_smi; insmod ./smi_stream_dev.ko
 lsmod | grep smi                  # verify
 ```
 
-**3. Transmit** with `tx_test` (int16 complex interleaved I/Q, `-` = stdin,
+**3. Transmit** 
+
+with `tx_test` (int16 complex interleaved I/Q, `-` = stdin,
 stops at end of input; Ctrl-C always stops it, `-n` caps the sample count):
 
 ```
@@ -87,6 +99,25 @@ sudo tx_test -c 1 -f 433125000 -r 4000000 ~/test_pattern_4000000.bin
 Full tool documentation: [software/tx_test/README.md](software/tx_test/README.md),
 [software/flash_fpga/README.md](software/flash_fpga/README.md).
 
+# receive
+
+save samples to file or just prints statistics:
+```
+./rx_test -f 102500000 -r 1000000 -c 1 - >/dev/null
+```
+
+send data to remote server as ishort pairs:
+```
+./rx_test -f 102500000 -r 1000000 -c 1 - | socat - tcp:server_address:2000
+```
+
+there is an example receiver at: `examples/gnuradio/cariboulite_tcp_rx.grc`
+
+# launch soapy server
+
+```
+sh launch_soapy_server.sh
+```
 ___
  _
 ___

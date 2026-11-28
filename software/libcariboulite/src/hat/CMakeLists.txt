@@ -22,4 +22,4 @@ target_link_libraries(hat rt m pthread)
 
 # Set the location for library installation -- i.e., /usr/lib in this case
 # not really necessary in this example. Use "sudo make install" to apply
-install(TARGETS hat DESTINATION /usr/lib)
+install(TARGETS hat DESTINATION lib)

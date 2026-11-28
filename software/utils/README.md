@@ -1,8 +1,9 @@
 # Utilities
 
 ## `generate_bin_blob.c`
-converts a binary file into C/C++ h-file code with versioning and dating. We use this converter to embed the device-tree overlays binaries and FPGA firmware binaries directly into the library code.
+converts a binary file into C/C++ h-file code with versioning and dating. We use this converter to embed the device-tree overlay binaries and the SMI stream kernel module into the library code.
 In such way, the lib is self contained and doesn't have floating around dependencies.
+The FPGA bitstream is never embedded: `flash_fpga` uploads the `.bin` to the ICE40.
 
 Usage:
 ```

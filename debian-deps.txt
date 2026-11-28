@@ -7,22 +7,29 @@ yosys 0.52, nextpnr-ice40 0.7, fpga-icestorm (~20250207; package name on trixie,
 plus cmake and build-essential: the `build` target regenerates the C blob with
 software/utils/generate_bin_blob (plain C, native gcc)
 
-tx_test, standalone (scripts/build-standalone.sh):
-host cross-build:  cmake 3.31, build-essential 12.12, gcc-aarch64-linux-gnu 14.2, openssh-client 10.0 (only for --deploy)
+tx_test, rx_test, flash_fpga (make -C software, or cmake in each project folder):
+host cross-build:  cmake 3.31, build-essential 12.12, gcc-aarch64-linux-gnu 14.2,
+                   openssh-client 10.0 (software/Makefile reads the target's
+                   SoapySDR dev files from it into rpi-sysroot/)
 target native:     cmake, build-essential
 (links only rt/m/pthread -- no sysroot, no libcariboulite/SoapySDR needed)
 
-flash_fpga, standalone (scripts/build-standalone.sh):
-same as tx_test
+libcariboulite + libSoapyCariboulite (make -C software):
+host cross-build:  cmake, build-essential, gcc/g++-aarch64-linux-gnu, rsync,
+                   openssh-client (mirrors the target's SoapySDR dev files)
+target native:     cmake, build-essential, libsoapysdr-dev
+                   libcariboulite with its defaults on (APPS=1): libfftw3-dev,
+                   libssh-dev; ZMQ=1: libzmq3-dev libzmqpp-dev; iir1: libiir1-dev
+                   or the vendored submodule (make USE_IIR=1)
 
-kernel driver smi_stream_dev.ko:
-host cross-build (scripts/build-driver.sh):
+kernel driver smi_stream_dev.ko (driver/Makefile runs kbuild):
+host cross-build (make driver):
   rsync 3.5, openssh-client 10.0, gcc-aarch64-linux-gnu 14.2, build-essential,
   bc 1.07, flex 2.6.4, bison 3.8, libelf-dev 0.192, libssl-dev 3.5, kmod 34
   (kbuild host tools fixdep/modpost are vendored in scripts/kbuild-host-tools/,
    nothing to install for those)
 target, once per kernel update (scripts/fetch-kernel-headers.sh):
   rsync, linux-headers-$(uname -r)
-target, native out-of-tree build:
+target, native out-of-tree build (make in driver/, or driver/install.sh):
   build-essential, linux-headers-$(uname -r), bc, flex, bison, libelf-dev,
   libssl-dev, kmod

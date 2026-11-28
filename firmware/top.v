@@ -2,12 +2,13 @@
 `include "sys_ctrl.v"
 `include "io_ctrl.v"
 `include "smi_ctrl.v"
+`include "smi_tx.v"
 `include "lvds_rx.v"
 `include "lvds_tx.v"
-`include "async_fifo_fwft.v"
+`include "lvds_rx_interface.v"
 
-`include "sync_fifo_fwft.v"
 `include "samples_fifo_fwft.v"
+`include "cdc_bridge_fwft.v"
 `include "pin_holder.v"
 `include "smi_rx.v"
 
@@ -82,8 +83,8 @@ module top (
     input i_smi_soe_se,
     input i_smi_swe_srw,
     inout [7:0] io_smi_data,
-    output o_smi_write_req,
-    output o_smi_read_req,
+    output o_smi_dma_ack,
+    output o_smi_dma_req,
 
     // SPI
     input  i_mosi,
@@ -355,93 +356,58 @@ module top (
   wire w_lvds_rx_24_d0;  // 0 degree
   wire w_lvds_rx_24_d1;  // 180 degree
 
-  // RX FIFO Internals
-  wire w_rx_09_fifo_write_clk;
-  wire w_rx_09_fifo_push;
-  wire [15:0] w_rx_09_fifo_data;
+  // Polarity correction and packing, one module per pair: the 0.9 GHz pair is read
+  // on its 'p' leg so it comes through true, the 2.4 GHz pair on its 'n' leg (a PCB
+  // layout constraint) so it comes through inverted.
+  wire [1:0] w_lvds_rx_09;  // {0 degree, 180 degree}, true logic
+  wire [1:0] w_lvds_rx_24;  // {0 degree, 180 degree}, true logic
 
-  wire w_rx_24_fifo_write_clk;
-  wire w_rx_24_fifo_push;
-  wire [15:0] w_rx_24_fifo_data;
+  wire channel;  // RX09 / RX24 select, from smi_ctrl (SMI address pins)
 
-  lvds_rx lvds_rx_09_inst (
+  // RX FIFO Internals. lvds_rx crosses link -> sys itself, so every wire from
+  // its push port onwards is w_clock_sys domain.
+  wire        w_rx_fifo_push;   // queue side, w_clock_sys domain
+  wire [25:0] w_rx_fifo_data;
+
+  lvds_rx_interface #(
+      .INVERT(1'b0)
+  ) lvds_rx_interface_09_inst (
+      .i_d0       (w_lvds_rx_09_d0),
+      .i_d1       (w_lvds_rx_09_d1),
+      .o_ddr_data (w_lvds_rx_09)
+  );
+
+  lvds_rx_interface #(
+      .INVERT(1'b1)
+  ) lvds_rx_interface_24_inst (
+      .i_d0       (w_lvds_rx_24_d0),
+      .i_d1       (w_lvds_rx_24_d1),
+      .o_ddr_data (w_lvds_rx_24)
+  );
+
+  wire [1:0] w_lvds_rx = channel == 1'b0 ? w_lvds_rx_09 : w_lvds_rx_24;
+
+  lvds_rx lvds_rx_inst (
       .i_rst_b  (i_rst_b),
       .i_ddr_clk(lvds_clock_buf),
-      .i_ddr_data({w_lvds_rx_09_d0, w_lvds_rx_09_d1}),
-      .i_fifo_full(w_rx_fifo_full),
-      .o_fifo_write_clk(w_rx_09_fifo_write_clk),
-      .o_fifo_push(w_rx_09_fifo_push),
+      .i_sys_clk(w_clock_sys),
+      .i_ddr_data (w_lvds_rx),
 
-      .o_fifo_data  (w_rx_09_fifo_data),
+      .o_rx_fifo_push (w_rx_fifo_push),
+      .o_rx_fifo_data (w_rx_fifo_data),
+      .i_rx_fifo_full (w_rx_fifo_full),
       .i_sync_input (1'b0),
       .o_debug_state()
   );
 
-  lvds_rx lvds_rx_24_inst (
-      .i_rst_b  (i_rst_b),
-      .i_ddr_clk(lvds_clock_buf),
-
-      .i_ddr_data({!w_lvds_rx_24_d0, !w_lvds_rx_24_d1}),
-
-      .i_fifo_full(w_rx_fifo_full),
-      .o_fifo_write_clk(w_rx_24_fifo_write_clk),
-      .o_fifo_push(w_rx_24_fifo_push),
-
-      .o_fifo_data  (w_rx_24_fifo_data),
-      .i_sync_input (1'b0),
-      .o_debug_state()
-  );
-
-  wire w_rx_fifo_write_clk = lvds_clock_buf; //(channel == 1'b0) ? w_rx_09_fifo_write_clk : w_rx_24_fifo_write_clk;
-  wire w_rx_fifo_push = (channel == 1'b0) ? w_rx_09_fifo_push : w_rx_24_fifo_push;
-  wire [15:0] w_rx_fifo_data = (channel == 1'b0) ? w_rx_09_fifo_data : w_rx_24_fifo_data;
+  // RX FIFO Internals (the rest). The queue itself is the merged
+  // samples_fifo_fwft instance further down: the datapath is single stream,
+  // so the live direction gets the whole 2048 entry queue. A full queue is a
+  // reject, never a wait: the link cannot be paused, and a frame that finds
+  // no room is dropped, exactly as the async stage it replaced dropped it.
   wire w_rx_fifo_pull;
-  wire [15:0] w_rx_fifo_pulled_data;
-  wire w_rx_fifo_full;
+  wire [25:0] w_rx_fifo_pulled_data;
   wire w_rx_fifo_empty;
-  wire channel;
-
-  //assign channel = i_smi_a3;
-
-  wire [15:0] rxbuf_data;
-  wire rxbuf_full;
-  wire rxbuf_empty;
-  
-  wire rxbuf_beat = (~rxbuf_full) & (~rxbuf_empty);
-  
-  samples_fifo_fwft  #(
-      .ADDR_WIDTH(11),  // 1024 samples
-      .DATA_WIDTH(16),  // 2x16 for I and Q 
-  ) rx_fifo (
-      .wr_rst_b_i(i_rst_b),
-      .wr_clk_i(w_rx_fifo_write_clk),
-      .wr_en_i(w_rx_fifo_push),
-      .wr_data_i(w_rx_fifo_data),
-      .full_o(w_rx_fifo_full),
-      
-      .rd_rst_b_i(i_rst_b),
-      .rd_clk_i(w_clock_sys),
-/*      .rd_en_i(rxbuf_beat),
-      .rd_data_o(rxbuf_data),
-      .empty_o(rxbuf_empty),
-
-  );
-  
-  sync_fifo_fwft  #(
-      .ADDR_WIDTH(8),  // 1024 samples
-      .DATA_WIDTH(16),  // 2x16 for I and Q 
-  ) sys_rx_fifo (
-      .reset_n(i_rst_b),
-      .clk(w_clock_sys),
-      
-      .wr_en_i(rxbuf_beat),
-      .wr_data_i(rxbuf_data),
-     .full_o(rxbuf_full),
-*/        
-      .rd_en_i(w_rx_fifo_pull),
-      .rd_data_o(w_rx_fifo_pulled_data),
-      .empty_o(w_rx_fifo_empty)
-  );
   
   //=========================================================================
   // LVDS TX SIGNAL TO MODEM
@@ -454,10 +420,9 @@ module top (
       .i_ddr_clk(~lvds_clock_buf),
       .i_sys_clk(w_clock_sys),
       .o_ddr_data({w_lvds_tx_d0, w_lvds_tx_d1}),
-      .i_fifo_empty(w_tx_fifo_empty),
-      .o_fifo_read_clk(w_tx_fifo_read_clk),
-      .o_fifo_pull(w_tx_fifo_pull),
-      .i_fifo_data(w_tx_fifo_pulled_data),
+      .i_tx_fifo_empty(w_tx_fifo_empty),
+      .o_tx_fifo_pull(w_tx_fifo_pull),
+      .i_tx_fifo_data(w_tx_fifo_rd_data),
       .i_sample_gap(tx_sample_gap),
       .i_tx_state(~w_smi_data_direction),
       .i_sync_input(1'b0),
@@ -470,34 +435,45 @@ module top (
   );
   
   wire w_tx_fifo_full;
+  wire w_tx_fifo_almost_full;
   wire w_tx_fifo_empty;
-  wire w_tx_fifo_read_clk;
   wire w_tx_fifo_push;
-  wire w_tx_fifo_clock;
-  wire [15:0] w_tx_fifo_data;
+  wire [25:0] w_tx_fifo_data;
+  wire w_fifo_flush_b;
+  wire w_rx_fifo_full;
   wire w_tx_fifo_pull;
-  wire [15:0] w_tx_fifo_pulled_data;
-  
+  wire [25:0] w_tx_fifo_rd_data;
+
   samples_fifo_fwft #(
-      .ADDR_WIDTH(11),  // 1024 samples
-      .DATA_WIDTH(16),  // 2x16 for I and Q 
-  ) tx_fifo (
-      // smi clock is writing
-      .wr_rst_b_i(i_rst_b),
-      .wr_clk_i(w_tx_fifo_clock),
-      .wr_en_i(w_tx_fifo_push),
-      .wr_data_i(w_tx_fifo_data),
-	  
-      // lvds clock is pulling (reading)
-      .rd_rst_b_i(i_rst_b),
-      .rd_clk_i(w_tx_fifo_read_clk),
-      .rd_en_i(w_tx_fifo_pull),
-      .rd_data_o(w_tx_fifo_pulled_data),
-      .full_o(w_tx_fifo_full),
-      .empty_o(w_tx_fifo_empty),
-      .debug_pull(1'b0),
-      .debug_push(1'b0)
+      .ADDR_WIDTH(11),
+      .DATA_WIDTH(26),          // 13 + 13 for I and Q
+      .AFULL_KEEP_FREE(64)
+  ) samples_fifo (
+      .clk_i(w_clock_sys),
+      .rst_b_i(i_rst_b),
+      .i_flush_b(w_fifo_flush_b),
+      .i_dir(control_smi_data_direction),
+      .i_swap(channel ^ ~control_smi_data_direction),
+
+      // TX direction: smi_rx pushes, lvds_tx pulls
+      .smi_rx_wr_en_i      (w_tx_fifo_push),
+      .smi_rx_wr_data_i    (w_tx_fifo_data),
+      .smi_rx_full_o       (w_tx_fifo_full),
+      .smi_rx_almost_full_o(w_tx_fifo_almost_full),
+      .lvds_tx_rd_en_i     (w_tx_fifo_pull),
+      .lvds_tx_rd_data_o   (w_tx_fifo_rd_data),
+      .lvds_tx_empty_o     (w_tx_fifo_empty),
+
+      // RX direction: lvds_rx pushes, smi_tx pulls
+      .lvds_rx_wr_en_i     (w_rx_fifo_push),
+      .lvds_rx_wr_data_i   (w_rx_fifo_data),
+      .lvds_rx_full_o      (w_rx_fifo_full),
+      .smi_tx_rd_en_i      (w_rx_fifo_pull),
+      .smi_tx_rd_data_o    (w_rx_fifo_pulled_data),
+      .smi_tx_empty_o      (w_rx_fifo_empty)
   );
+
+
 
   smi_ctrl smi_ctrl_ins (
       .i_rst_b(i_rst_b),
@@ -509,31 +485,35 @@ module top (
       .i_fetch_cmd(w_fetch),
       .i_load_cmd(w_load),
 
+      // FIFO STATUS - reported verbatim, the datapath itself is in smi_tx/smi_rx
+      .i_rx_fifo_empty(w_rx_fifo_empty),
+      .i_tx_fifo_full(1'b1),   // unused: the queue answers full while TX is idle
+      .i_smi_test(1'b0/*w_debug_smi_test*/),
+
+      // CONFIGURATION
+      .o_channel(channel),
+      .o_dir(control_smi_data_direction),
+      .o_fifo_flush_b(w_fifo_flush_b)
+  );
+
+  // SMI read path: RX queue => SMI data bus, towards the host
+  smi_tx smi_tx_ins (
+      .i_rst_b(i_rst_b & w_fifo_flush_b),
+      .i_sys_clk(w_clock_sys),
+
       // FIFO RX
       .o_rx_fifo_pull(w_rx_fifo_pull),
       .i_rx_fifo_pulled_data(w_rx_fifo_pulled_data),
       .i_rx_fifo_empty(w_rx_fifo_empty),
-      
-      // FIFO TX
-      .o_tx_fifo_push(),
-      .o_tx_fifo_pushed_data(),
-      .i_tx_fifo_full(1'b1),
-      .o_tx_fifo_clock(),
 
+      // SMI
       .i_smi_soe_se(i_smi_soe_se),
-      .i_smi_swe_srw(1'b1),
       .o_smi_data_out(w_smi_data_output),
-      .i_smi_data_in(w_smi_data_input),
       .o_smi_read_req(w_smi_read_req),
-      .o_smi_write_req(),
-      .o_channel(channel),
-      .o_dir (control_smi_data_direction),
-      .i_smi_test(1'b0/*w_debug_smi_test*/),
-      .o_cond_tx(),
-      .o_address_error()
+      .i_smi_test(1'b0/*w_debug_smi_test*/)
   );
 
-    smi_rx smi_rx_ins (
+  smi_rx smi_rx_ins (
       .i_rst_b(i_rst_b),
       .i_sys_clk(w_clock_sys),
       
@@ -541,11 +521,11 @@ module top (
       .o_tx_fifo_push(w_tx_fifo_push),
       .o_tx_fifo_pushed_data(w_tx_fifo_data),
       .i_tx_fifo_full(w_tx_fifo_full),
-      .o_tx_fifo_clock(w_tx_fifo_clock),
+      .i_tx_fifo_almost_full(w_tx_fifo_almost_full),
 
       .i_smi_swe_srw(i_smi_swe_srw),
       .i_smi_data_in(w_smi_data_input),
-      .o_smi_write_req(w_smi_write_req),
+      .o_smi_write_req(w_smi_write_req)
   );
   
   wire [7:0] w_smi_data_output;
@@ -560,7 +540,7 @@ module top (
    *   SMI I/O PINS
    */
   assign w_smi_data_direction = i_smi_a2;
-  assign w_smi_data_output_enable = i_smi_a2 & !i_smi_soe_se;
+  assign w_smi_data_output_enable = control_smi_data_direction & w_smi_data_direction & !i_smi_soe_se;
   
   genvar k;
   generate
@@ -584,12 +564,12 @@ module top (
    * wrong naming. It's a dma req + dma ack. dma_req must be asserted before starting the transaction
    */
   wire control_smi_data_direction;
-  assign o_smi_read_req  =  (control_smi_data_direction) ? w_smi_read_req : w_smi_write_req;
+  assign o_smi_dma_req  =  (control_smi_data_direction) ? w_smi_read_req : w_smi_write_req;
   SB_IO #(
       .PIN_TYPE(6'b1010_01),
       .PULLUP  (1'b0)
   ) smi_ack_in (
-      .PACKAGE_PIN(o_smi_write_req),
+      .PACKAGE_PIN(o_smi_dma_ack),
       .OUTPUT_ENABLE(1'b0),
       .D_OUT_0(1'b0),
       .D_IN_0()

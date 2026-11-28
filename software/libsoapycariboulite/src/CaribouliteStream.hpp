@@ -5,6 +5,7 @@
 #include <SoapySDR/Formats.hpp>
 #include <stdexcept>
 #include <thread>
+#include <chrono>
 #include <mutex>
 #include <atomic>
 #include <condition_variable>
@@ -12,7 +13,12 @@
 #include <cstring>
 #include <algorithm>
 #include <atomic>
+
+// the RX digital filters below the 200 kHz analog floor need the iir1 library;
+// they are only built when the module is configured with USE_IIR=1
+#ifdef CARIBOULITE_ENABLE_IIR
 #include <Iir.h>
+#endif
 
 //#define ZF_LOG_LEVEL ZF_LOG_ERROR
 #define ZF_LOG_LEVEL ZF_LOG_VERBOSE
@@ -21,7 +27,15 @@
 #include "cariboulite_setup.h"
 #include "cariboulite_radio.h"
 
+#ifdef CARIBOULITE_ENABLE_IIR
 #define DIG_FILT_ORDER		6
+#endif
+
+/* the native stream format is a pair of full range int16_t samples whose 3
+ * least significant bits are always zero (see firmware/doc/DATA_FORMAT.md),
+ * so one full scale sample is 32768 counts */
+#define NATIVE_FULL_SCALE		(32768.0)
+#define NATIVE_INT8_SHIFT		(8)
 
 #pragma pack(1)
 // associated with CS8 - total 2 bytes / element
@@ -30,13 +44,6 @@ typedef struct
 	int8_t i;                       // LSB
 	int8_t q;                       // MSB
 } sample_complex_int8;
-
-// associated with CS12 - total 3 bytes / element
-typedef struct
-{
-	int16_t i :12;                  // LSB
-	int16_t q :12;                  // MSB
-} sample_complex_int12;
 
 // associated with CS32 - total 8 bytes / element
 typedef struct
@@ -103,6 +110,8 @@ public:
 	cariboulite_channel_dir_en getInnerStreamType(void);
     void setInnerStreamType(cariboulite_channel_dir_en dir);
 	void setDigitalFilter(DigitalFilterType type);
+	void setFilterSampleRate(float sample_rate);
+	long stallMsLeft();
 	int setFormat(const std::string &fmt);
 	inline int readerThreadRunning() {return reader_thread_running;}
     void activateStream(int active) {stream_active = active;}
@@ -120,6 +129,8 @@ public:
     cariboulite_sample_complex_int16 *interm_native_buffer2;
     cariboulite_sample_meta* interm_native_meta;
 	DigitalFilterType filterType;
+	float filter_fs;
+#ifdef CARIBOULITE_ENABLE_IIR
 	Iir::Butterworth::LowPass<DIG_FILT_ORDER>* filter_i;
 	Iir::Butterworth::LowPass<DIG_FILT_ORDER>* filter_q;
 	Iir::Butterworth::LowPass<DIG_FILT_ORDER> filt20_i;
@@ -128,6 +139,12 @@ public:
 	Iir::Butterworth::LowPass<DIG_FILT_ORDER> filt50_q;
 	Iir::Butterworth::LowPass<DIG_FILT_ORDER> filt100_i;
 	Iir::Butterworth::LowPass<DIG_FILT_ORDER> filt100_q;
+	Iir::Butterworth::LowPass<DIG_FILT_ORDER> filt200_i;
+	Iir::Butterworth::LowPass<DIG_FILT_ORDER> filt200_q;
+#endif
+	int read_err_logged;
+	int stall_ms;
+	std::chrono::steady_clock::time_point stall_ts;
 
 public:
 	size_t getMTUSizeElements(void);

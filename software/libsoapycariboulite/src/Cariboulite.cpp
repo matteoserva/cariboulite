@@ -129,8 +129,13 @@ void Cariboulite::setGain(const int direction, const size_t channel, const doubl
     }
     else if (direction == SOAPY_SDR_TX)
     {
-        // base if -18dBm output so, given a gain of 0dB we should have -18 dBm
-        cariboulite_radio_set_tx_power(radio, value - 18.0);
+        // TX gain is the carrier output power in dBm, the same scale as tx_test -g
+        int dbm = (int)lrint(value);
+        int actual_dbm = 0;
+
+        cariboulite_radio_set_tx_power(radio, dbm);
+        cariboulite_radio_get_tx_power(radio, &actual_dbm);
+        SoapySDR_logf(SOAPY_SDR_INFO, "TX power set to %d dBm, PA now at %d dBm", dbm, actual_dbm);
     }
 }
 
@@ -152,9 +157,8 @@ double Cariboulite::getGain(const int direction, const size_t channel) const
     }
     else if (direction == SOAPY_SDR_TX)
     {
-        int temp = 0;
-        cariboulite_radio_get_tx_power((cariboulite_radio_state_st*)radio, &temp);
-        value = temp + 18.0;
+        // read the PA back: what the modem actually puts out, in dBm
+        cariboulite_radio_get_tx_power((cariboulite_radio_state_st*)radio, &value);
     }
     SoapySDR_logf(SOAPY_SDR_INFO, "getGain dir: %d, channel: %ld, value: %d", direction, channel, value);
     return (double)value;
@@ -175,8 +179,11 @@ SoapySDR::Range Cariboulite::getGainRange(const int direction, const size_t chan
         return SoapySDR::Range(0.0, 23.0*3.0);
     }
 
-    // and for TX
-    return SoapySDR::Range(0.0, 31.0);
+    // TX: the legal output power of this channel, in dBm (as tx_test -g)
+    if (radio->type == cariboulite_channel_s1g)
+        return SoapySDR::Range(-14.0, 14.0, 1.0);
+
+    return SoapySDR::Range(-12.0, 14.0, 1.0);
 }
 
 //========================================================
@@ -254,6 +261,7 @@ void Cariboulite::setSampleRate( const int direction, const size_t channel, cons
     if (direction == SOAPY_SDR_RX)
     {
         cariboulite_radio_set_rx_samp_cutoff((cariboulite_radio_state_st*)radio, fs, rx_cuttof);
+        stream->setFilterSampleRate((float)rate);
     }
     else if (direction == SOAPY_SDR_TX)
     {
@@ -306,6 +314,40 @@ std::vector<double> Cariboulite::listSampleRates( const int direction, const siz
 }
 
 #define BW_SHIFT_FACT   (1.25)
+
+//========================================================
+// RX bandwidths the analog chain can produce on its own. Anything narrower is
+// only available through the module digital filters (USE_IIR=1 build).
+static std::vector<double> rxHardwareBandwidths()
+{
+    float fact = BW_SHIFT_FACT;
+    std::vector<double> options;
+    options.push_back( 160000*fact );
+    options.push_back( 200000*fact );
+    options.push_back( 250000*fact );
+    options.push_back( 320000*fact );
+    options.push_back( 400000*fact );
+    options.push_back( 500000*fact );
+    options.push_back( 630000*fact );
+    options.push_back( 800000*fact );
+    options.push_back( 1000000*fact );
+    options.push_back( 1250000*fact );
+    options.push_back( 1600000*fact );
+    options.push_back( 2000000*fact );
+    return options;
+}
+
+//========================================================
+// closest analog bandwidth: keeps off-list and below-the-floor requests from
+// falling through convertRxBandwidth() onto its 2 MHz default
+static double snapRxBandwidth(double bw)
+{
+    std::vector<double> options = rxHardwareBandwidths();
+    double best = options.front();
+    for (size_t i = 1; i < options.size(); i++)
+        if (fabs(options[i] - bw) < fabs(best - bw)) best = options[i];
+    return best;
+}
 
 //========================================================
 static cariboulite_radio_rx_bw_en convertRxBandwidth(double bw_numeric)
@@ -391,7 +433,17 @@ void Cariboulite::setBandwidth( const int direction, const size_t channel, const
 
     if (direction == SOAPY_SDR_RX)
     {
-		if (modem_bw < (160000*BW_SHIFT_FACT) )
+        // bw<=0 is "auto": follow the sample rate, no digital filtering
+        if (modem_bw <= 0)
+        {
+            float rate_hz = 4e6;
+            cariboulite_radio_get_rx_sample_rate_flt(radio, &rate_hz);
+            modem_bw = (double)rate_hz;
+            stream->setDigitalFilter(SoapySDR::Stream::DigitalFilter_None);
+        }
+#ifdef CARIBOULITE_ENABLE_IIR
+		// below the analog floor the digital filter is what makes the bandwidth real
+		else if (modem_bw < (160000*BW_SHIFT_FACT) )
 		{
 			modem_bw = 160000*BW_SHIFT_FACT;
 			if (bw <= 20000.0f) stream->setDigitalFilter(SoapySDR::Stream::DigitalFilter_20KHz);
@@ -399,8 +451,15 @@ void Cariboulite::setBandwidth( const int direction, const size_t channel, const
 			else if (bw <= 100000.0f) stream->setDigitalFilter(SoapySDR::Stream::DigitalFilter_100KHz);
 			else stream->setDigitalFilter(SoapySDR::Stream::DigitalFilter_None);
 		}
-		else stream->setDigitalFilter(SoapySDR::Stream::DigitalFilter_None);
-
+#endif
+		// the closest bandwidth the hardware can do, whatever the client asked for
+		else
+		{
+			modem_bw = snapRxBandwidth(bw);
+			if (modem_bw != bw)
+				SoapySDR_logf(SOAPY_SDR_INFO, "RX bandwidth %.0f Hz is not available, using %.0f Hz", bw, modem_bw);
+			stream->setDigitalFilter(SoapySDR::Stream::DigitalFilter_None);
+		}
 		cariboulite_radio_set_rx_bandwidth(radio, convertRxBandwidth(modem_bw));
     }
     else if (direction == SOAPY_SDR_TX)
@@ -436,22 +495,13 @@ std::vector<double> Cariboulite::listBandwidths( const int direction, const size
     std::vector<double> options;
     if (direction == SOAPY_SDR_RX)
     {
-        float fact = BW_SHIFT_FACT;
-		options.push_back( 20000 );
-		options.push_back( 50000 );
-		options.push_back( 100000 );
-        options.push_back( 160000*fact );
-        options.push_back( 200000*fact );
-        options.push_back( 250000*fact );
-        options.push_back( 320000*fact );
-        options.push_back( 400000*fact );
-        options.push_back( 500000*fact );
-        options.push_back( 630000*fact );
-        options.push_back( 800000*fact );
-        options.push_back( 1000000*fact );
-        options.push_back( 1250000*fact );
-        options.push_back( 1600000*fact );
-        options.push_back( 2000000*fact );
+#ifdef CARIBOULITE_ENABLE_IIR
+        options.push_back( 20000 );
+        options.push_back( 50000 );
+        options.push_back( 100000 );
+#endif
+        std::vector<double> hw_bw = rxHardwareBandwidths();
+        options.insert(options.end(), hw_bw.begin(), hw_bw.end());
     }
     else
     {

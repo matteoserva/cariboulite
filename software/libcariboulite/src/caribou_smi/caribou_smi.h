@@ -73,9 +73,13 @@ typedef struct
     smi_stream_state_en state;
     
     uint8_t *read_temp_buffer;
-    uint8_t *write_temp_buffer;
     
     bool invert_iq;
+
+	// RX sample alignment and data formatting moved to the kernel driver
+	// (smi_stream_dev.c): it checks the framing, drops what is out of step
+	// (dmesg warns) and hands payload-only samples over. Nothing to account
+	// for here anymore.
 
 	// debugging
 	caribou_smi_debug_mode_en debug_mode;

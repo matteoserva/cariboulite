@@ -18,4 +18,4 @@ target_include_directories(caribou_prog PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
 #Set the location for library installation -- i.e., /usr/lib in this case
 # not really necessary in this example. Use "sudo make install" to apply
-install(TARGETS caribou_prog DESTINATION /usr/lib)
+install(TARGETS caribou_prog DESTINATION lib)

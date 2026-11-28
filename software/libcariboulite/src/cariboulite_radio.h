@@ -270,6 +270,17 @@ int cariboulite_radio_get_mod_state (cariboulite_radio_state_st* radio, cariboul
 int cariboulite_radio_get_mod_intertupts (cariboulite_radio_state_st* radio, cariboulite_radio_irq_st **irq_table);
 
 /**
+ * @brief Get the device error map
+ *
+ * Reading the error flags the device reports for this radio channel.
+ *
+ * @param radio a pre-allocated radio state structure
+ * @param err_map error map byte (nullable if not needed)
+ * @return 0 = success, -1 = failure
+ */
+int cariboulite_radio_get_error_state (cariboulite_radio_state_st* radio, uint8_t *err_map);
+
+/**
  * @brief Modem Rx gain control (write)
  *
  * Setting the Rx gain properties of the modem

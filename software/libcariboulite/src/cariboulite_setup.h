@@ -39,19 +39,6 @@ typedef struct
     int smi_fail;
 } cariboulite_self_test_result_st;
 
-/**
- * @brief FPGA programming source definition
- *
- * While programming the FPGA, using "cariboulite_configure_fpga", it
- * expects to receive the FGPA binary file to program either as a
- * binary file full path or by a memory allocated buffer blob.
- */
-typedef enum
-{
-    cariboulite_firmware_source_file = 0,
-    cariboulite_firmware_source_blob = 1,
-} cariboulite_firmware_source_en;
-
 typedef enum
 {
     cariboulite_ok                              = 0,
@@ -166,20 +153,16 @@ int cariboulite_setup_signal_handler (sys_st *sys,
 /**
  * @brief Program and configure the FPGA
  *
- * Programming the FPGA using either an external binary file (.bin) or
- * an image of the file within the local memory (a buffer).
+ * Programming the FPGA from an external binary file (.bin), the way
+ * "flash_fpga" does it. The library itself ships no bitstream image.
  *
  * @param sys a pre-allocated device handle structure
- * @param src the source of the binary file. In case of the "blob" choise,
- *            the binary file is stored inside an array named "cariboulite_fpga_firmware"
- *            which is automatically generated after FPGA binary is created. This
- *            buffer is located inside a file named "cariboulite_fpga_firmware.h"
- * @param fpga_bin_path the path of the binary file - only applicable if
- *                      "cariboulite_firmware_source_file" was chosen as the "src". otherwise
- *                      NULL should be passed here.
+ * @param fpga_bin_path the path of the .bin bitstream file. When NULL, nothing
+ *                      is programmed: the function only checks that the device
+ *                      logic is already up and running.
  * @return 0 (success), -1 (fail)
  */
-int cariboulite_configure_fpga (sys_st* sys, cariboulite_firmware_source_en src, char* fpga_bin_path);
+int cariboulite_configure_fpga (sys_st* sys, char* fpga_bin_path);
 
 /**
  * @brief Release resources

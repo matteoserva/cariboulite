@@ -1,0 +1,5 @@
+obj-m += smi_stream_dev.o
+ccflags-y += -O2 -DMODULE -D__KERNEL__
+# test-only hooks (CONFIG_SMI_STREAM_TESTING) stay off: never ship a .ko built
+# with them into release/
+ccflags-y += $(SMI_STREAM_EXTRA_CFLAGS)

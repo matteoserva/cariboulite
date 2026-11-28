@@ -19,10 +19,12 @@
 # on their own. /lib/modules/<ver>/{build,source} are re-created as relative
 # symlinks inside the sysroot, so
 #   make -C <sysroot>/lib/modules/<ver>/build M=<dir> modules
-# works as it does on the target.
+# works as it does on the target. The copied kbuild host tools (fixdep, modpost)
+# are then swapped for native binaries from scripts/kbuild-host-tools/, which is
+# what lets that kbuild run on an x86_64 host.
 #
-# See AGENTS.md: the driver is normally built *on the target*; this sysroot is
-# for host-side tooling (IDE/indexer, static analysis, optional cross builds).
+# The kernel build itself is driver/Makefile ('make driver' at the top level, or
+# 'make' in driver/ on the target); this script only prepares the trees it needs.
 
 set -euo pipefail
 
@@ -61,12 +63,24 @@ EOF
 die() { printf '%s: error: %s\n' "$PROGRAM_NAME" "$*" >&2; exit 1; }
 say() { printf '%s\n' "$*" >&2; }
 regex_escape() { printf '%s' "$1" | sed 's/[][(){}*+?^.$/\\|]/\\&/g'; }
+badusage() { usage >&2; printf '%s: error: %s\n' "$PROGRAM_NAME" "$*" >&2; exit 2; }
+val() { case "${2-}" in ""|-*) badusage "missing value for $1" ;; esac; printf '%s\n' "$2"; }
+
+# --flag=value and --flag value are equivalent after this
+split=()
+for arg in "$@"; do
+    case "$arg" in
+        --*=*) split+=("${arg%%=*}" "${arg#*=}") ;;
+        *)     split+=("$arg") ;;
+    esac
+done
+set -- "${split[@]}"
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        -t|--target)  TARGET="${2:?missing value for $1}"; shift 2 ;;
-        -o|--sysroot) SYSROOT="${2:?missing value for $1}"; shift 2 ;;
-        -k|--kernel)  KERNEL_OVERRIDE="${2:?missing value for $1}"; shift 2 ;;
+        -t|--target)  TARGET=$(val "$1" "${2-}"); shift 2 ;;
+        -o|--sysroot) SYSROOT=$(val "$1" "${2-}"); shift 2 ;;
+        -k|--kernel)  KERNEL_OVERRIDE=$(val "$1" "${2-}"); shift 2 ;;
         --no-delete)  DELETE=0; shift ;;
         -n|--dry-run) DRY_RUN=1; shift ;;
         -v|--verbose) VERBOSE=1; shift ;;
@@ -289,7 +303,38 @@ if [ "$DRY_RUN" -eq 0 ]; then
     } > "$ENVFILE"
 fi
 
-# --- 6. summary ---------------------------------------------------------------------------------------
+# --- 6. the kbuild host tools must run on this machine -------------------------------------------------
+# The trees are copies of the target's, so fixdep / modpost in their scripts/
+# dirs are $KERNEL_MACHINE ELF binaries the host cannot execute, and the headers
+# packages carry no sources to rebuild them. Swap in native ones instead.
+if [ "$DRY_RUN" -eq 0 ]; then
+    KB_SCRIPTS=()
+    for kb in ${KBUILDTREES[@]+"${KBUILDTREES[@]}"}; do KB_SCRIPTS+=("$(sysroot_of "$kb")/scripts"); done
+    KB_SCRIPTS+=("$(dirname "$SRC_LOCAL")/scripts")
+    HOST_TOOLS="$SCRIPT_DIR/kbuild-host-tools/$(uname -m)"
+
+    swap_foreign() { # $1 = binary name, $2 = vendored native binary
+        local f foreign="" foreign_list
+        host_tag=$(uname -m | sed 's/^x86_64$/x86-64/')
+        for f in $(find "${KB_SCRIPTS[@]}" -type f -name "$1" 2>/dev/null); do
+            file "$f" | grep -q "$host_tag" || foreign="$foreign $f"
+        done
+        [ -n "$foreign" ] || return 0
+        say "==> installing native $1:$foreign"
+        # shellcheck disable=SC2086
+        for f in $foreign; do rm -f "$f"; cp -f "$2" "$f"; done
+    }
+
+    if [ -d "$HOST_TOOLS" ]; then
+        swap_foreign fixdep  "$HOST_TOOLS/fixdep"
+        swap_foreign modpost "$HOST_TOOLS/modpost"
+    else
+        say "    NOTE: the sysroot kbuild tools may not run here, and no vendored" >&2
+        say "          ones exist for $(uname -m) -- see scripts/kbuild-host-tools/README.md" >&2
+    fi
+fi
+
+# --- 7. summary ---------------------------------------------------------------------------------------
 say "==> done"
 say "    sysroot      : $SYSROOT"
 say "    kernel       : $KERNEL_RELEASE ($KERNEL_ARCH, CROSS_COMPILE=$CROSS_COMPILE)"
@@ -297,17 +342,17 @@ say "    build dir    : $KERNEL_BUILD_DIR"
 say "    obj (flavour): $OBJ_LOCAL"
 say "    src (common) : $SRC_LOCAL"
 [ "$DRY_RUN" -eq 0 ] && say "    env file     : $ENVFILE"
-say "    note         : the kbuild host tools in the sysroot (fixdep, kconfig/conf, ...)"
-say "                   are $KERNEL_MACHINE binaries. A native build must rebuild them"
-say "                   (make -C \"\$KERNEL_BUILD_DIR\" scripts), or build the module on the"
-say "                   target, which is what this repo does (see AGENTS.md)."
+say "    note         : the sysroot kbuild host tools (fixdep, modpost) were swapped"
+say "                   for native ones from scripts/kbuild-host-tools/; the rest of"
+say "                   the tree is a copy of the target's, so build the module with"
+say "                   'make -C driver' (see driver/Makefile) or on the target itself."
 
 if [ "$DRY_RUN" -eq 0 ]; then
     cat >&2 <<EOF
 
-Host-side usage:
+Host-side build (what the top-level 'make driver' does):
     . "$ENVFILE"
-    make -C "\$KERNEL_BUILD_DIR" ARCH="\$KERNEL_ARCH" CROSS_COMPILE="\$CROSS_COMPILE" \\
-         M="\$PWD/driver" modules
+    make -C driver KDIR="\$KERNEL_BUILD_DIR" ARCH="\$KERNEL_ARCH" \\
+         CROSS_COMPILE="\$CROSS_COMPILE" KERNEL_CC="\$CROSS_COMPILE"gcc
 EOF
 fi

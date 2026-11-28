@@ -15,14 +15,14 @@ USERSPACE_SMI_DIR="../software/libcariboulite/src/caribou_smi/kernel"
 
 ## FUNCTIONS
 install() {
-    local mtu_mult=${1:-6}
-    local dir_offs=${2:-2}
-    local ch_offs=${3:-3}
+    local mtu_mult=$1   # ignored: fifo_mtu_multiplier went away with the kfifo buffering
+    local dir_offs=$2   # ignored: addr_dir_offset is a compile-time constant now
+    local ch_offs=$3    # ignored: addr_ch_offset is a compile-time constant now
 
     printf "${GREEN}Installation started...${NC}\n"
     printf "\n[  1  ] ${GREEN}Updating kernel headers and needed software${NC}\n"
     sudo apt-get update
-    sudo apt-get -y install raspberrypi-kernel-headers module-assistant pkg-config libncurses5-dev cmake git
+    sudo apt-get -y install raspberrypi-kernel-headers module-assistant pkg-config libncurses5-dev build-essential
 
     printf "\n[  2  ] ${GREEN}Compiling module${NC}\n"
     if [ -d "$BUILD_DIR" ]; then
@@ -33,11 +33,9 @@ install() {
         mkdir "$BUILD_DIR"
     fi
 
-    # enter build dir and build the ko file
-    cd "${ROOT_DIR}/$BUILD_DIR"
-    cmake ../
-    make
-    cd ${ROOT_DIR}
+    # kbuild runs from driver/Makefile: it mirrors the sources into $BUILD_DIR and
+    # builds there, so $BUILD_DIR/smi_stream_dev.ko is the output on both sides
+    make -C "${ROOT_DIR}" BUILD_DIR="${BUILD_DIR}"
 
     # copy the outputs to internal software
     ${BLOB_CREATOR_DIR}generate_bin_blob ${ROOT_DIR}/$BUILD_DIR/smi_stream_dev.ko smi_stream_dev ${USERSPACE_SMI_DIR}/smi_stream_dev_gen.h
@@ -77,9 +75,8 @@ install() {
     echo "# load SMI stream driver on startup" | sudo tee "/etc/modules-load.d/smi_stream_mod.conf" > /dev/null
     echo "smi_stream_dev" | sudo tee -a "/etc/modules-load.d/smi_stream_mod.conf" > /dev/null
 
-    printf "\n[  7  ] ${GREEN}Adding modprobe configuration ${mtu_mult}, ${dir_offs}, ${ch_offs}${NC}\n"
-    echo "# SMI STREAM DEV specific options" | sudo tee "/etc/modprobe.d/smi_stream_mod_cariboulite.conf" > /dev/null
-    echo "options smi_stream_dev fifo_mtu_multiplier=${mtu_mult} addr_dir_offset=${dir_offs} addr_ch_offset=${ch_offs}" | sudo tee -a "/etc/modprobe.d/smi_stream_mod_cariboulite.conf" > /dev/null
+    printf "\n[  7  ] ${GREEN}Modprobe configuration skipped${NC} (address line offsets ${dir_offs:-2}/${ch_offs:-3} are fixed by the fabric, compiled into the module)\n"
+    sudo rm -f "/etc/modprobe.d/smi_stream_mod_cariboulite.conf"
 
     printf "\n[  8  ] ${GREEN}Adding UDEV rules${NC}\n"
     cd ${ROOT_DIR}/udev
@@ -141,7 +138,7 @@ elif [ "$1" == "uninstall" ]; then
 
     exit 0
 else
-    printf "${CYAN}Usage: $0 [install|uninstall] <mtu_mult dir_offs ch_offs>${NC}\n"
+    printf "${CYAN}Usage: $0 [install|uninstall] <ignored mtu_mult dir_offs ch_offs>${NC}\n"
     exit 1
 fi
 

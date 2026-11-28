@@ -1,76 +1,88 @@
-
 /*
  *  Contribution by matteo serva
  *  https://github.com/matteoserva
  * 
  */
 `include "lvds_clock_sync.v"
+`include "lvds_tx_interface.v"
+`include "lvds_tx_sm.v"
+`include "cdc_bridge_fwft.v"
 module lvds_tx (
     input        i_rst_b,
     input        i_ddr_clk,
-    input        i_sys_clk,        // FPGA Clock
-    output reg[1:0] o_ddr_data,
+    input        i_sys_clk,        // queue / FPGA clock, probed by lvds_clock_sync
+    output       [1:0] o_ddr_data,
 
-    input             i_fifo_empty,
-    output            o_fifo_read_clk,
-    output          o_fifo_pull,
-    input      [15:0] i_fifo_data,
+    input             i_tx_fifo_empty,
+    output            o_tx_fifo_pull,
+    input      [25:0] i_tx_fifo_data,
     input [3:0]     i_sample_gap,
     input             i_tx_state,
     input             i_sync_input,
-    input           i_debug_lb,    
+    input           i_debug_lb,
     output          o_tx_state_bit,
     output          o_sync_state_bit,
     output          o_heartbeat,
     output    [7:0] o_debug_word,
-    input [7:0]    i_tx_control_word,
+    input [7:0]    i_tx_control_word
 );
 
-    // STATES and PARAMS
-    localparam
-        tx_state_init    = 4'b0000,
-        tx_state_sync    = 4'b0001,
-        tx_state_pretx   = 4'b0010,
-        tx_state_tx      = 4'b0100,
-        tx_state_debugtx = 4'b1000;
-        
+    // PARAMS
     localparam sync_duration_frames = 8'd10;   // at least 2.5usec
     localparam zero_frame =   32'b00000000_00000000_00000000_00000000;
     localparam lb_frame =     32'b10000000_00000000_01000000_00000000;
     localparam sync_frame =   32'b10000000_00000001_01000000_00000000;
-    localparam data_mask =    32'b00111110_11111110_00111111_11111110;
+    // both payload bits and the two sync symbols, for reference. 13 payload bits per
+    // half, one forced zero under them, two sync bits over them
+    localparam data_mask =    32'b00111111_11111110_00111111_11111110;
     localparam test_frame =   32'b00100000_00000000_00010000_00000000;
   // Internal Registers
-    reg [7:0] r_sync_count;
-    reg [3:0] r_state;
+    // state machine outputs (see lvds_tx_sm)
+    wire [3:0] w_sm_state;
+    wire       w_select_data;
+    wire       r_parallel_load; // load data in the deserializer
 
-    reg [31:0] r_fifo_data;
-    reg r_pulled;
+    // the frame being assembled, link domain
+    wire [31:0] r_fifo_data;
 
 
-    reg [3:0] reset_shift;
-
-    //bus state check
-    reg [9:0] lvds_start_delay_counter;
-    reg [6:0] lvds_timeout_counter;
-    reg lvds_heartbeat;
-    wire lvds_ready;
-    reg [2:0] lvds_heartbeat_synchronizer;
-    wire lvds_heartbeat_sbe;
-    wire lvds_hearbeat_lost;
-    
-  // Initial conditions
-  initial begin
-        r_fifo_data <= zero_frame;
-  end
-
-    assign o_fifo_read_clk = i_ddr_clk;
+    // the payload states are only entered with a sample on the port, so the
+    // link side is idle whenever the queue is
     assign o_tx_state_bit = 1'b0;
     assign o_sync_state_bit = 1'b0;
-    
-    assign o_fifo_pull =  r_pulled ;
-    assign o_debug_word = {i_sample_gap,r_state};
-    
+
+    // TX queue -> link crossing. Pops the queue whenever the bridge has room,
+    // takes a word in whenever the state machine consumes one.
+    wire        w_bridge_full;
+    wire        w_bridge_empty;
+    wire        w_bridge_pull;
+    wire [25:0] w_bridge_data;
+
+    cdc_bridge #(
+        .DATA_WIDTH(26)
+    ) tx_cdc_bridge (
+        .i_wr_clk    (i_sys_clk),
+        .i_wr_rst_b  (i_rst_b),
+        .i_wr_en     (~i_tx_fifo_empty),
+        .i_wr_data   (i_tx_fifo_data),
+        .o_full      (w_bridge_full),
+
+        // same clock the serializer and the state machine run on
+        .i_rd_clk    (i_ddr_clk),
+        .i_rd_rst_b  (i_rst_b),
+        .i_rd_en     (w_bridge_pull),
+        .o_rd_data   (w_bridge_data),
+        .o_empty     (w_bridge_empty)
+    );
+
+    assign o_tx_fifo_pull = ~w_bridge_full;
+
+    // one cycle consume strobe, issued exactly where the word is built into
+    // the frame: tx_state_tx lasts a single clock, and it is only entered
+    // with the bridge non empty
+    assign w_bridge_pull = w_select_data;
+    assign o_debug_word = {i_sample_gap,w_sm_state};
+
     wire lvds_ready_syncd;
     wire w_data_sbe_ddr;
     lvds_clock_sync  lvds_clock_inst (
@@ -78,27 +90,16 @@ module lvds_tx (
       .i_ddr_clk(i_ddr_clk),
       .i_sys_clk(i_sys_clk),
       .o_lvds_ready_ddr(lvds_ready_syncd),
-      .o_data_sbe_ddr(w_data_sbe_ddr),
+      .o_data_sbe_ddr(w_data_sbe_ddr)
     );
-   
-    /*
-        LVDS BUS OUTPUT
-    */
 
-    reg [32:0] r_fifo_shift;
-    always @(posedge i_ddr_clk) begin
-
-            o_ddr_data[1:0] <= {r_fifo_shift[32], r_fifo_shift[31]};
-            r_fifo_shift <= {r_fifo_shift[30:0], 2'd0};
-        
-            if(w_data_sbe_ddr) begin
-                r_fifo_shift[31:0] <= r_fifo_data;
-                lvds_heartbeat <= !lvds_heartbeat;
-            end
-
-    end
-    
-
+    // LVDS bus output, the serializer that drives the pair
+    lvds_tx_interface lvds_tx_interface_inst (
+        .i_ddr_clk     (i_ddr_clk),
+        .i_data_sbe_ddr(r_parallel_load),
+        .i_frame       (r_fifo_data),
+        .o_ddr_data    (o_ddr_data)
+    );
 
     /*
         HEARTBEAT
@@ -112,67 +113,22 @@ module lvds_tx (
         end
     end
     assign o_heartbeat = r_heartbeat;
-    
-    
-    
-    // SYNC AND MANAGEMENT
-  always @(posedge i_ddr_clk) begin
-    if (lvds_ready_syncd == 1'b0) begin
-            r_state <= tx_state_init;
-            r_pulled <= 1'b0;
-            r_fifo_data <= zero_frame;
-            r_sync_count <= 8'd200;
-    end else begin
-        r_pulled <= 1'b0;
-        case (r_state)
-            tx_state_init:
-                if( !i_fifo_empty) begin
-                    r_pulled <= i_fifo_data[0];
-                    r_state <= tx_state_sync;
-                end
-             tx_state_sync: 
-             begin 
-                        r_fifo_data <= zero_frame;
-                        
-                        if( i_fifo_empty == 1'b1 /*&& i_debug_lb == 1'b0*/  ) begin
-                            r_sync_count <= sync_duration_frames;
-                        end else if (r_sync_count == 8'd0) begin
-                                r_state <= tx_state_pretx;
-                                r_pulled <= 1'b1;
-                        end else if (w_data_sbe_ddr) begin 
-                            r_sync_count <= r_sync_count - 1;
-                        end
-                        
-             end
-             tx_state_pretx:
-             begin
-                    
-                            r_state <= tx_state_tx;
-                            r_fifo_data[31:16] <= ({2'b00, i_fifo_data[15:2]} & data_mask[31:16]) | (sync_frame[31:16]);
-                            r_pulled <= 1'b1;
-             end
-             
-             tx_state_tx:
-             begin
-                    r_state <= tx_state_debugtx;
-                    r_fifo_data[15:0] <= ({2'b00, i_fifo_data[15:2]} & data_mask[15:0]) | (sync_frame[15:0]);
-                    r_pulled <= 1'b0;
-             end
-             
-             tx_state_debugtx:
-             begin
 
-                
-                if (w_data_sbe_ddr) begin
-                    r_state <= tx_state_sync;
-                end
-                r_sync_count <= {4'd0,i_sample_gap};
-             end
-             
-                                       
-        endcase
-   end     
+  wire [31:0] w_data_frame;
+  assign w_data_frame = {({2'b00, w_bridge_data[25:13], 1'b0} | sync_frame[31:16]),
+                                    ({2'b00, w_bridge_data[12:0],  1'b0} | sync_frame[15:0])};
 
-  end
+  assign r_fifo_data = w_select_data? w_data_frame : zero_frame;
+
+  lvds_tx_sm tx_sm_inst (
+      .i_ddr_clk         (i_ddr_clk),
+      .i_lvds_ready_syncd(lvds_ready_syncd),
+      .i_data_sbe_ddr    (w_data_sbe_ddr),
+      .i_bridge_empty    (w_bridge_empty),
+      .i_sample_gap      (i_sample_gap),
+      .o_select_data     (w_select_data),
+      .o_parallel_load   (r_parallel_load),
+      .o_state           (w_sm_state)
+  );
 
 endmodule

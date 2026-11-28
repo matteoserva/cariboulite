@@ -35,7 +35,7 @@ KO_SRC     := driver/build/smi_stream_dev.ko
 
 # SOAPY=0 skips the SoapySDR module (e.g. no target to read the SoapySDR dev files
 # from); the choice is only forwarded to software/Makefile, which owns the module
-SOAPY ?= 1
+SOAPY ?= 0
 ARTIFACTS := firmware driver software scripts
 
 all: release

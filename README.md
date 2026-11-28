@@ -33,27 +33,27 @@ Artifacts generated in release/:
 - fpga bitstream
 - kernel module
 - sample software
-- libcariboulite.so (the C/C++ API library; its headers stay in
-  software/libcariboulite/src)
+- libcariboulite.so
+- libSoapyCariboulite.so (if built with soapy support)
 - utility scripts
 
-**1. Program the FPGA** (required once per power cycle / after a new bitstream -
-`tx_test` never flashes, it refuses to run unless the ICE40 CDONE pin says "configured"):
+**1. Program the FPGA**
 
 ```
 sudo ./flash_fpga                 # picks up ./top.bin from release/
 sudo ./flash_fpga path/to/top.bin
 ```
 
-**2. (Re)load the kernel module** - needed after each driver rebuild, kernel
-upgrade, or if `smi_stream_dev` was merely unloaded:
+**2. (Re)load the kernel module**
 
 ```
 sudo bash ./reload_kernel_module.sh # modprobe -r smi_stream_dev; modprobe bcm2835_smi; insmod ./smi_stream_dev.ko
 lsmod | grep smi                  # verify
 ```
 
-**3. Transmit** with `tx_test` (int16 complex interleaved I/Q, `-` = stdin,
+**3. Transmit** 
+
+with `tx_test` (int16 complex interleaved I/Q, `-` = stdin,
 stops at end of input; Ctrl-C always stops it, `-n` caps the sample count):
 
 ```
